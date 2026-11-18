@@ -1,4 +1,4 @@
-"""Production-quality Streamlit UI for the OncoExtractAI-QA research prototype.
+"""Production-quality Streamlit UI for the OncoExtractSI research prototype.
 
 The UI owns presentation and in-session workflow state only. Validated domain
 modules handle report preparation, extraction, review snapshots, and exports.
@@ -26,6 +26,7 @@ from src.display import (
     variable_label,
 )
 from src.evaluation import Evaluator
+from src.ml_model import MODEL_LABELS, MODEL_METHODS
 from src.exporter import (
     audit_history_csv,
     evaluation_comparison_csv,
@@ -74,13 +75,13 @@ from src.schemas import (
 from src.utils import load_synthetic_reports, parse_gold_annotations
 from src.workflow import (
     ExtractionPipelineError,
-    run_both_pipelines,
+    run_all_pipelines,
     run_extraction_pipeline,
 )
 
 
 st.set_page_config(
-    page_title="OncoExtract | Pathology review",
+    page_title="OncoExtractSI | Pathology review",
     page_icon=":material/biotech:",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -200,7 +201,7 @@ st.markdown(
     
     /* Page headings */
     .page-heading { margin-bottom: 1.35rem; }
-    .page-heading:before { color: var(--teal); content: "ONCOEXTRACT WORKSPACE";
+    .page-heading:before { color: var(--teal); content: "ONCOEXTRACTSI WORKSPACE";
         display: block; font-size: .7rem; font-weight: 750; letter-spacing: .12em; margin-bottom: .45rem; }
     .page-heading h1 { font-size: 2rem; margin: 0 0 .35rem; line-height: 1.15; }
     .page-heading p { color: var(--muted); margin: 0; max-width: 880px; line-height: 1.55; }
@@ -422,10 +423,12 @@ st.markdown(
 
 DAILY_NAVIGATION = ("Workspace", "Comparison", "Audit & Export")
 METHOD_LABELS = {
-    "evidence_first": "Evidence-first QA",
-    "baseline": "Conventional baseline",
-    "ml": "Hybrid ML + evidence validation",
+    **{method: f"{MODEL_LABELS[method]} (demo/unvalidated)" for method in MODEL_METHODS},
+    "evidence_first": "Retired evidence-first rules (historical result)",
+    "baseline": "Retired regex baseline (historical result)",
 }
+COMPARISON_LABELS = {"ml": "Logistic regression", "svm": "Linear SVM", "xgboost": "XGBoost"}
+MODEL_SUITE_VERSION = "supervised-three-models-v1"
 ACTION_OPTIONS = (
     ReviewAction.PENDING.value,
     ReviewAction.ACCEPTED.value,
@@ -607,7 +610,7 @@ def _initialize_state() -> None:
         "pending_report_change": None, "pending_rerun_method": None,
         "show_clear_dialog": False,
         "report_selector_version": 0, "flash_message": None,
-        "workspace_method": "evidence_first",
+        "workspace_method": "ml",
         "workspace_area": "Extraction results",
         "queue_filter": "All", "reader_mode": False,
         "keyboard_active_fields": {}, "keyboard_save_requests": {},
@@ -624,6 +627,36 @@ def _initialize_state() -> None:
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+    if st.session_state.get("model_suite_version") != MODEL_SUITE_VERSION:
+        had_legacy_output = bool(st.session_state.extraction_results)
+        st.session_state.extraction_results = {}
+        st.session_state.evaluation_comparison = None
+        st.session_state.evaluation_run_at = None
+        st.session_state.queue_methods = {
+            report_id: method if method in MODEL_METHODS else "ml"
+            for report_id, method in st.session_state.queue_methods.items()
+        }
+        st.session_state.model_suite_version = MODEL_SUITE_VERSION
+        if had_legacy_output:
+            st.session_state.flash_message = {
+                "kind": "warning",
+                "message": (
+                    "The extraction models have changed. Run extraction again for current "
+                    "model output. Existing review drafts, saved reviews, and audit records "
+                    "have been retained. Rerunning a model will ask before replacing an "
+                    "unsaved review draft."
+                ),
+            }
+    if st.session_state.nav_page == "Experimental ML":
+        st.session_state.nav_page = "Model Details"
+    if st.session_state.get("workspace_method") not in MODEL_METHODS:
+        st.session_state.workspace_method = "ml"
+    if st.session_state.pending_rerun_method not in {*MODEL_METHODS, "all", None}:
+        st.session_state.pending_rerun_method = None
+    if st.session_state.evaluation_comparison is not None and not hasattr(
+        st.session_state.evaluation_comparison, "model_metrics"
+    ):
+        st.session_state.evaluation_comparison = None
     _purge_retired_loader_state()
 
 
@@ -782,22 +815,25 @@ def _queue_method(report_id: str) -> str:
     preferred = st.session_state.queue_methods.get(report_id)
     if preferred in available:
         return str(preferred)
-    if "evidence_first" in available:
-        return "evidence_first"
+    if "ml" in available:
+        return "ml"
     if available:
         return next(iter(available))
-    return str(preferred or "evidence_first")
+    return str(preferred or "ml")
 
 
 def _case_status(report_id: str, method: str) -> str:
-    if any(
-        snapshot.report_id == report_id and snapshot.method == method
-        for snapshot in st.session_state.review_snapshots
-    ):
-        return "Completed"
     result = _result_for(report_id, method)
     if result is None:
         return "Needs review"
+    if any(
+        snapshot.report_id == report_id and snapshot.method == method
+        and snapshot.model_version == result.model_version
+        and snapshot.source_report_digest == result.source_report_digest
+        and snapshot.extraction_timestamp == (result.timestamp.isoformat() if result.timestamp else None)
+        for snapshot in st.session_state.review_snapshots
+    ):
+        return "Completed"
     key = _draft_key(report_id, method)
     decisions = st.session_state.review_decisions.get(key)
     if decisions:
@@ -1118,19 +1154,19 @@ def _store_results(report_id: str, results: dict[str, ExtractionResult]) -> None
         st.session_state.queue_methods[report_id] = result.method
 
 
-def _perform_extraction(method: Literal["baseline", "evidence_first", "ml", "both"]) -> None:
+def _perform_extraction(method: Literal["ml", "svm", "xgboost", "all"]) -> None:
     report = _active_report()
     if not report:
         raise ExtractionPipelineError("Load a report before running extraction.")
-    if method == "both":
-        _store_results(str(report["report_id"]), run_both_pipelines(report))
+    if method == "all":
+        _store_results(str(report["report_id"]), run_all_pipelines(report))
     else:
         result = run_extraction_pipeline(report, method)
         _store_results(str(report["report_id"]), {method: result})
 
 
-def _run_and_report(method: Literal["baseline", "evidence_first", "ml", "both"]) -> None:
-    label = "all methods" if method == "both" else _method_label(method)
+def _run_and_report(method: Literal["ml", "svm", "xgboost", "all"]) -> None:
+    label = "all three models" if method == "all" else _method_label(method)
     try:
         with st.spinner(f"Running {label}…"):
             _perform_extraction(method)
@@ -1143,12 +1179,12 @@ def _run_and_report(method: Literal["baseline", "evidence_first", "ml", "both"])
         _set_flash("success", f"Completed {label} with validated structured output.")
 
 
-def _request_extraction(method: Literal["baseline", "evidence_first", "ml", "both"]) -> None:
+def _request_extraction(method: Literal["ml", "svm", "xgboost", "all"]) -> None:
     report = _active_report()
     if not report:
         _set_flash("error", "Load a report before running extraction.")
         st.rerun()
-    methods = ("baseline", "evidence_first", "ml") if method == "both" else (method,)
+    methods = MODEL_METHODS if method == "all" else (method,)
     if any(_review_is_dirty(_draft_key(str(report["report_id"]), item)) for item in methods):
         st.session_state.pending_rerun_method = method
         st.rerun()
@@ -1214,7 +1250,7 @@ def _confirm_clear_dialog() -> None:
 @st.dialog("Rerun extraction and discard draft?")
 def _confirm_rerun_dialog() -> None:
     method = st.session_state.pending_rerun_method
-    if method not in {"baseline", "evidence_first", "ml", "both"}:
+    if method not in {*MODEL_METHODS, "all"}:
         st.info("There is no pending extraction.")
         return
     st.warning(
@@ -1236,8 +1272,8 @@ def _confirm_rerun_dialog() -> None:
 
 
 def _render_sidebar() -> str:
-    st.sidebar.title(":material/biotech: OncoExtract")
-    st.sidebar.caption("Evidence-grounded pathology review")
+    st.sidebar.title(":material/biotech: OncoExtractSI")
+    st.sidebar.caption("Supervised extraction with evidence validation")
     st.sidebar.caption("DAILY REVIEW")
     st.sidebar.radio(
         "Navigation",
@@ -1250,7 +1286,7 @@ def _render_sidebar() -> str:
     with st.sidebar.expander(
         "Research tools",
         icon=":material/science:",
-        expanded=st.session_state.nav_page == "Evaluation",
+        expanded=st.session_state.nav_page in {"Evaluation", "Model Details"},
     ):
         st.caption(
             "Synthetic evaluation and workflow metrics are separated from daily case review."
@@ -1263,6 +1299,15 @@ def _render_sidebar() -> str:
             key="open_research_evaluation",
         ):
             st.session_state.nav_page = "Evaluation"
+            st.rerun()
+        if st.button(
+            "Model details — demo/unvalidated",
+            icon=":material/experiment:",
+            width="stretch",
+            type="primary" if st.session_state.nav_page == "Model Details" else "secondary",
+            key="open_research_ml",
+        ):
+            st.session_state.nav_page = "Model Details"
             st.rerun()
         st.caption(
             "Visible in this local prototype. Restrict this section by authenticated "
@@ -1284,7 +1329,7 @@ def _render_sidebar() -> str:
                              key="open_selected_report"):
             _request_report_change(report_id=selected_id)
         result_count = len(st.session_state.extraction_results.get(active_id, {}))
-        st.sidebar.caption(f"{len(reports)} in session · {result_count}/3 methods run")
+        st.sidebar.caption(f"{len(reports)} in session · {result_count} extraction method(s) run")
     st.sidebar.warning("Research prototype · Not for clinical use")
     st.sidebar.caption(":material/computer: Local Streamlit session")
     return page
@@ -1845,8 +1890,8 @@ def _sync_case_assignment(report_id: str, widget_key: str) -> None:
 
 
 def _sync_queue_method(report_id: str) -> None:
-    method = str(st.session_state.get("workspace_method", "evidence_first"))
-    if method in METHOD_LABELS:
+    method = str(st.session_state.get("workspace_method", "ml"))
+    if method in MODEL_METHODS:
         st.session_state.queue_methods[report_id] = method
 
 
@@ -2578,11 +2623,11 @@ def page_workspace() -> None:
     )
     with method_col:
         method = st.selectbox(
-            "Extraction method", ["evidence_first", "baseline", "ml"],
+            "Extraction method", list(MODEL_METHODS),
             format_func=_method_label, key="workspace_method",
-            help=("Evidence-first validates exact support and may abstain. "
-                  "Baseline is rule-based comparison. "
-                  "ML uses a local TF-IDF + logistic regression model with evidence anchoring."),
+            help=("Choose a supervised TF-IDF classifier: logistic regression, Linear SVM, "
+                  "or XGBoost. Each model makes its own predictions; shared evidence "
+                  "validation and QA checks may abstain or refer fields for manual review."),
             on_change=_sync_queue_method,
             args=(str(report["report_id"]),),
         )
@@ -2657,7 +2702,7 @@ def _comparison_cell(variable: VariableExtraction) -> str:
 
 def page_comparison() -> None:
     _page_heading(
-        "Method Comparison",
+        "Method comparison",
         "Inspect each value, QA status, and exact evidence side by side for the current report.",
     )
     report = _active_report()
@@ -2669,8 +2714,11 @@ def page_comparison() -> None:
         return
     _render_case_strip(report)
     report_id = str(report["report_id"])
-    methods = ("baseline", "evidence_first", "ml")
+    methods = MODEL_METHODS
     results = {method: _result_for(report_id, method) for method in methods}
+    if st.button("Run all models", type="primary", width="stretch",
+                 key="run_all_comparison"):
+        _request_extraction("all")
     if any(result is None for result in results.values()):
         missing = [
             _method_label(method)
@@ -2678,9 +2726,6 @@ def page_comparison() -> None:
             if result is None
         ]
         st.info("Missing comparison output: " + " and ".join(missing) + ".")
-        if st.button("Run all methods", type="primary", width="stretch",
-                     key="run_both_comparison"):
-            _request_extraction("both")
         return
     matrix_rows: list[dict[str, str]] = []
     disagreements: list[str] = []
@@ -2701,9 +2746,7 @@ def page_comparison() -> None:
             disagreements.append(name)
         matrix_rows.append({
             "Field": variable_label(name),
-            "Baseline": _comparison_cell(variables["baseline"]),
-            "Evidence-first": _comparison_cell(variables["evidence_first"]),
-            "ML": _comparison_cell(variables["ml"]),
+            **{COMPARISON_LABELS[method]: _comparison_cell(variables[method]) for method in methods},
             "Agreement": "Same output" if agrees else "Different output",
         })
     st.caption(
@@ -2716,11 +2759,8 @@ def page_comparison() -> None:
         width="stretch",
         column_config={
             "Field": st.column_config.TextColumn("Field", pinned=True),
-            "Baseline": st.column_config.TextColumn("Baseline", width="medium"),
-            "Evidence-first": st.column_config.TextColumn(
-                "Evidence-first", width="medium"
-            ),
-            "ML": st.column_config.TextColumn("ML", width="medium"),
+            **{label: st.column_config.TextColumn(label, width="medium")
+               for label in COMPARISON_LABELS.values()},
             "Agreement": st.column_config.TextColumn("Agreement", width="small"),
         },
     )
@@ -2742,7 +2782,7 @@ def page_comparison() -> None:
             f"{variable_label(name)} · Different output",
             icon=":material/unfold_more:",
         ):
-            columns = st.columns(3)
+            columns = st.columns(len(methods))
             for column, method in zip(columns, methods):
                 variable = next(
                     item for item in results[method].variables
@@ -2768,16 +2808,14 @@ def _run_evaluation() -> tuple[ComparisonResult, int]:
     reports = _prepared_synthetic_reports()
     if not reports:
         raise ReportInputError("No synthetic demonstration reports are available.")
-    baseline_results: list[ExtractionResult] = []
-    evidence_results: list[ExtractionResult] = []
+    model_results: dict[str, list[ExtractionResult]] = {method: [] for method in MODEL_METHODS}
     report_texts: dict[str, str] = {}
     for report in reports:
-        results = run_both_pipelines(report)
-        baseline_results.append(results["baseline"])
-        evidence_results.append(results["evidence_first"])
+        for method in MODEL_METHODS:
+            model_results[method].append(run_extraction_pipeline(report, method))
         report_texts[str(report["report_id"])] = str(report["text"])
-    comparison = Evaluator().compare_methods(
-        baseline_results, evidence_results, parse_gold_annotations(), report_texts,
+    comparison = Evaluator().compare_models(
+        model_results, parse_gold_annotations(), report_texts,
     )
     return comparison, len(reports)
 
@@ -2913,17 +2951,92 @@ def _render_reviewer_efficiency_metrics() -> None:
     )
 
 
+def page_experimental_ml() -> None:
+    _page_heading(
+        "Model details — demo/unvalidated",
+        "Inspect and rerun the three supervised extraction models outside the daily workspace.",
+    )
+    _research_banner()
+    st.warning(
+        "These models are trained on eight synthetic reports and are not clinically validated. "
+        "They must not be used for clinical decisions or performance claims.",
+        icon=":material/warning:",
+    )
+    st.table(pd.DataFrame([
+        {"Model": "Logistic regression", "Features": "TF-IDF character n-grams", "Classifier": "LogisticRegression"},
+        {"Model": "Linear SVM", "Features": "TF-IDF character n-grams", "Classifier": "LinearSVC"},
+        {"Model": "XGBoost", "Features": "TF-IDF character n-grams", "Classifier": "XGBClassifier"},
+    ]), hide_index=True)
+    st.caption(
+        "Each model predicts field labels independently. Shared evidence checks validate "
+        "those predictions and withhold unsupported values. Linear SVM scores are decision "
+        "margins, not calibrated probabilities."
+    )
+    method = st.selectbox(
+        "Model", list(MODEL_METHODS), format_func=_method_label, key="details_model",
+    )
+    report = _active_report()
+    if report is None:
+        st.info(
+            "Load a synthetic or approved report in Workspace before running a model."
+        )
+        return
+
+    _render_case_strip(report)
+    if st.button(
+        "Run selected model",
+        type="primary",
+        width="stretch",
+        icon=":material/experiment:",
+        key="run_experimental_ml",
+    ):
+        _request_extraction(method)
+
+    result = _result_for(str(report["report_id"]), method)
+    if result is None:
+        st.markdown(
+            '<div class="empty-panel"><strong>No result for this model yet.</strong><br>'
+            'Create the local model artifacts with '
+            '<code>python scripts/train_ml_model.py</code>.</div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    _render_priority(result)
+    research_areas = (
+        "Extraction results", "Evidence Viewer", "Documentation Issues", "Human Review",
+    )
+    area = st.radio(
+        "Model details area",
+        research_areas,
+        horizontal=True,
+        key="experimental_ml_area",
+    )
+    if area == "Extraction results":
+        _render_ai_abstraction(result, method)
+    elif area == "Evidence Viewer":
+        _render_evidence_viewer(report, result)
+    elif area == "Documentation Issues":
+        _render_documentation_issues(result, method)
+    else:
+        _render_split_review(report, result, method)
+
+
 def page_evaluation() -> None:
     _page_heading(
         "Evaluation and reviewer efficiency",
-        "Compare illustrative synthetic model results with session-based reviewer workflow measures.",
+        "Compare illustrative synthetic extraction results with session-based reviewer workflow measures.",
     )
     _research_banner()
-    st.subheader(":material/analytics: Illustrative synthetic model results")
+    st.subheader(":material/analytics: Illustrative synthetic extraction results")
+    st.caption(
+        "The bundled synthetic reports are also used to train these models. This is a "
+        "training-set demonstration, not a held-out evaluation or a measure of clinical accuracy."
+    )
     if st.button("Run synthetic evaluation", type="primary", width="stretch",
                  key="run_synthetic_evaluation"):
         try:
-            with st.spinner("Running both methods on the synthetic evaluation set…"):
+            with st.spinner("Running all three models on the synthetic demonstration set…"):
                 comparison, report_count = _run_evaluation()
         except (ReportInputError, ExtractionPipelineError, ValueError) as error:
             st.error(f"Evaluation could not be completed: {error}")
@@ -2944,10 +3057,10 @@ def page_evaluation() -> None:
         )
         _render_reviewer_efficiency_metrics()
         return
-    baseline = comparison.baseline_metrics
-    evidence = comparison.evidence_first_metrics
+    model_metrics = comparison.model_metrics
+    first_metrics = model_metrics[MODEL_METHODS[0]]
     st.caption(f"Computed {st.session_state.evaluation_run_at} · "
-               f"{evidence.report_count} synthetic report(s).")
+               f"{first_metrics.report_count} synthetic report(s) per model.")
     metric_specs = [
         ("Unsupported extraction rate", "unsupported_extraction_rate", "Non-abstained fields"),
         ("Precision", "overall_precision", "Returned values"),
@@ -3003,23 +3116,18 @@ def page_evaluation() -> None:
                 if numerator_denominator else "Derived")
     rows = []
     for label, attribute, denominator in metric_specs:
-        baseline_value = getattr(baseline, attribute)
-        evidence_value = getattr(evidence, attribute)
-        baseline_display = "N/A" if baseline_value is None else f"{baseline_value:.1%}"
-        evidence_display = "N/A" if evidence_value is None else f"{evidence_value:.1%}"
-        difference_display = (
-            "N/A" if baseline_value is None or evidence_value is None
-            else f"{evidence_value - baseline_value:+.1%}"
-        )
-        rows.append({"Metric": label, "Baseline": baseline_display,
-                     "Baseline count": metric_basis(baseline, attribute),
-                     "Evidence-first": evidence_display,
-                     "Evidence-first count": metric_basis(evidence, attribute),
-                     "Difference": difference_display,
-                     "Denominator": denominator})
+        row = {"Metric": label}
+        for method in MODEL_METHODS:
+            metrics = model_metrics[method]
+            value = getattr(metrics, attribute)
+            model_label = COMPARISON_LABELS[method]
+            row[model_label] = "N/A" if value is None else f"{value:.1%}"
+            row[f"{model_label} count"] = metric_basis(metrics, attribute)
+        row["Denominator"] = denominator
+        rows.append(row)
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.caption(
-        "Differences are descriptive for this small synthetic set. Lower is better "
+        "Results describe this small synthetic training set. Lower is better "
         "for unsupported extraction rate; coverage and review rate require context."
     )
     st.download_button(
@@ -3282,6 +3390,8 @@ def main() -> None:
         page_comparison()
     elif page == "Evaluation":
         page_evaluation()
+    elif page in {"Model Details", "Experimental ML"}:
+        page_experimental_ml()
     elif page == "Audit & Export":
         page_audit_export()
     if st.session_state.pending_report_change:

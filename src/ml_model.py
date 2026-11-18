@@ -1,14 +1,8 @@
-"""Local sklearn ML extractor for lung pathology abstraction.
+"""Three supervised TF-IDF classifiers with shared evidence validation.
 
-This module trains and runs a real machine-learning model over report text.
-It is intentionally hybrid:
-
-1. TF-IDF + logistic regression predict field values / documentation states
-2. Exact substring anchoring attaches evidence spans from the source report
-3. Clinical guardrails refuse invented pT/pN categories and unanchored values
-
-The model is trained from the synthetic gold annotations shipped with the
-prototype. It is a research demonstration model, not a clinical system.
+Classifiers predict field values and documentation states. Evidence helpers may
+validate or withhold a prediction; they never supply a replacement field value.
+The bundled synthetic training cohort is a demonstration, not clinical validation.
 """
 
 from __future__ import annotations
@@ -22,6 +16,8 @@ from typing import Any
 from .extractor import (
     PATTERNS,
     _choose_best_match,
+    _conflict_key,
+    _distinct_match_groups,
     _documented_no_value,
     _find_all_matches,
     _has_uncertainty,
@@ -31,7 +27,6 @@ from .extractor import (
     _negation_evidence,
     _normalize_value,
     _resolve_current_matches,
-    evidence_first_extract,
 )
 from .schemas import (
     CORE_VARIABLES,
@@ -41,31 +36,40 @@ from .schemas import (
     QAIssue,
     QAIssueType,
     VariableExtraction,
+    evidence_text_supports_status,
+    local_evidence_context,
 )
-from .utils import DATA_DIR, PROJECT_ROOT, get_iso_timestamp, load_gold_annotations, load_synthetic_reports
+from .utils import PROJECT_ROOT, get_iso_timestamp, load_gold_annotations, load_synthetic_reports
 
 ABSENT_LABEL = "__ABSENT__"
 CANNOT_ASSIGN_LABEL = "__CANNOT_ASSIGN__"
 CONFLICT_LABEL = "__CONFLICT__"
 NEGATED_LABEL = "__NEGATED__"
 UNCERTAIN_PREFIX = "__UNCERTAIN__::"
+SPECIAL_LABELS = {ABSENT_LABEL, CANNOT_ASSIGN_LABEL, CONFLICT_LABEL, NEGATED_LABEL}
 
-SPECIAL_LABELS = {
-    ABSENT_LABEL,
-    CANNOT_ASSIGN_LABEL,
-    CONFLICT_LABEL,
-    NEGATED_LABEL,
+MODEL_METHODS = ("ml", "svm", "xgboost")
+MODEL_LABELS = {
+    "ml": "TF-IDF + Logistic Regression",
+    "svm": "TF-IDF + Linear SVM",
+    "xgboost": "TF-IDF + XGBoost",
 }
-
+MODEL_FORMAT_VERSION = 3
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "pathology_ml_extractor.joblib"
-# Absolute multiclass probabilities stay modest on the tiny synthetic set.
-# Use a soft floor plus top-1 vs top-2 margin; exact anchoring remains mandatory.
 MIN_CONFIDENCE = 0.08
 MIN_MARGIN = 0.01
 
 
 class MLModelError(RuntimeError):
-    """Raised when the ML model cannot be trained, loaded, or applied safely."""
+    """Raised when a model cannot be trained, loaded, or applied safely."""
+
+
+def model_path_for_method(method: str) -> Path:
+    if method not in MODEL_METHODS:
+        raise MLModelError(f"Unsupported ML method: {method}.")
+    if method == "ml":
+        return DEFAULT_MODEL_PATH
+    return DEFAULT_MODEL_PATH.with_name(f"pathology_{method}_extractor.joblib")
 
 
 @dataclass(frozen=True)
@@ -74,19 +78,32 @@ class FieldPrediction:
     label: str
     confidence: float
     probabilities: dict[str, float]
+    score_kind: str = "probability"
+    decision_scores: dict[str, float] | None = None
 
 
-def _require_sklearn():
+def _require_sklearn() -> None:
     try:
         import joblib  # noqa: F401
         from sklearn.feature_extraction.text import TfidfVectorizer  # noqa: F401
-        from sklearn.linear_model import LogisticRegression  # noqa: F401
         from sklearn.pipeline import Pipeline  # noqa: F401
     except ImportError as error:
         raise MLModelError(
-            "scikit-learn and joblib are required for the ML extractor. "
-            "Install them with: pip install scikit-learn joblib"
+            "scikit-learn and joblib are required. Install the project dependencies "
+            "with: python -m pip install -r requirements.txt"
         ) from error
+
+
+def _require_xgboost():
+    try:
+        from xgboost import XGBClassifier
+    except (ImportError, OSError) as error:
+        raise MLModelError(
+            "XGBoost could not be loaded. Install the project dependencies with: "
+            "python -m pip install -r requirements.txt. Check its native library "
+            "requirements if installation succeeds but importing still fails."
+        ) from error
+    return XGBClassifier
 
 
 def _status_label(status: DocumentationStatus, gold_value: str | None) -> str:
@@ -107,14 +124,14 @@ def _status_label(status: DocumentationStatus, gold_value: str | None) -> str:
 
 
 def _decode_label(label: str) -> tuple[str | None, DocumentationStatus | None]:
-    if label == ABSENT_LABEL:
-        return None, DocumentationStatus.NOT_DOCUMENTED
-    if label == CANNOT_ASSIGN_LABEL:
-        return None, DocumentationStatus.CANNOT_BE_ASSIGNED
-    if label == CONFLICT_LABEL:
-        return None, DocumentationStatus.CONFLICTING
-    if label == NEGATED_LABEL:
-        return None, DocumentationStatus.NEGATED
+    special = {
+        ABSENT_LABEL: DocumentationStatus.NOT_DOCUMENTED,
+        CANNOT_ASSIGN_LABEL: DocumentationStatus.CANNOT_BE_ASSIGNED,
+        CONFLICT_LABEL: DocumentationStatus.CONFLICTING,
+        NEGATED_LABEL: DocumentationStatus.NEGATED,
+    }
+    if label in special:
+        return None, special[label]
     if label.startswith(UNCERTAIN_PREFIX):
         return label[len(UNCERTAIN_PREFIX):], DocumentationStatus.UNCERTAIN
     return label, None
@@ -132,67 +149,74 @@ def _build_training_rows(
         if isinstance(report.get("report_id"), str) and isinstance(report.get("text"), str)
     }
     by_variable: dict[str, list[tuple[str, str]]] = {name: [] for name in CORE_VARIABLES}
+    seen: set[tuple[str, str]] = set()
     for row in gold_rows:
         report_id = str(row.get("report_id", ""))
         variable_name = str(row.get("variable_name", ""))
         if report_id not in texts or variable_name not in by_variable:
             continue
+        key = (report_id, variable_name)
+        if key in seen:
+            raise MLModelError(f"Duplicate training annotation: {report_id}/{variable_name}.")
+        seen.add(key)
         status = DocumentationStatus(str(row.get("documentation_status", "not_documented")))
         gold_value = row.get("gold_value")
         gold_value = str(gold_value).strip() if gold_value not in (None, "") else None
-        label = _status_label(status, gold_value)
-        by_variable[variable_name].append((texts[report_id], label))
+        by_variable[variable_name].append((texts[report_id], _status_label(status, gold_value)))
     for variable_name, rows in by_variable.items():
         if len(rows) < 2:
-            raise MLModelError(
-                f"Not enough labeled examples to train ML model for {variable_name}."
-            )
-        labels = {label for _, label in rows}
-        if len(labels) < 2:
-            # Single-class fields still train, but sklearn needs >=1 class.
-            # Duplicate a tiny synthetic contrast only for pipeline fit stability.
-            by_variable[variable_name] = rows + [(rows[0][0], ABSENT_LABEL)]
+            raise MLModelError(f"Not enough labeled examples to train ML model for {variable_name}.")
     return by_variable
 
 
-def _make_pipeline(seed: int = 13):
+def _make_pipeline(seed: int = 13, method: str = "ml", single_class: bool = False):
+    from sklearn.dummy import DummyClassifier
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import Pipeline
+    from sklearn.svm import LinearSVC
 
-    return Pipeline(
-        steps=[
-            (
-                "tfidf",
-                TfidfVectorizer(
-                    analyzer="char_wb",
-                    ngram_range=(3, 5),
-                    min_df=1,
-                    lowercase=True,
-                    sublinear_tf=True,
-                ),
-            ),
-            (
-                "clf",
-                LogisticRegression(
-                    max_iter=2000,
-                    class_weight="balanced",
-                    solver="lbfgs",
-                    random_state=seed,
-                ),
-            ),
-        ]
-    )
+    model_path_for_method(method)
+    if single_class:
+        classifier = DummyClassifier(strategy="most_frequent")
+    elif method == "ml":
+        classifier = LogisticRegression(
+            max_iter=2000, class_weight="balanced", solver="lbfgs", random_state=seed,
+        )
+    elif method == "svm":
+        classifier = LinearSVC(class_weight="balanced", random_state=seed, max_iter=5000)
+    else:
+        classifier = _require_xgboost()(
+            n_estimators=80, max_depth=2, learning_rate=0.1,
+            min_child_weight=0, reg_lambda=2.0, tree_method="hist",
+            n_jobs=1, random_state=seed, verbosity=0,
+        )
+    return Pipeline([
+        ("tfidf", TfidfVectorizer(
+            analyzer="char_wb", ngram_range=(3, 5), min_df=1,
+            lowercase=True, sublinear_tf=True,
+        )),
+        ("clf", classifier),
+    ])
 
 
 class PathologyMLExtractor:
-    """Trainable multi-field pathology abstraction model."""
+    """Four field classifiers belonging to one explicitly selected model family."""
 
-    def __init__(self, pipelines: dict[str, Any] | None = None, metadata: dict[str, Any] | None = None):
+    def __init__(
+        self,
+        method: str = "ml",
+        pipelines: dict[str, Any] | None = None,
+        metadata: dict[str, Any] | None = None,
+    ):
+        model_path_for_method(method)
+        self.method = method
         self.pipelines = pipelines or {}
         self.metadata = metadata or {
-            "model_name": "pathology_hybrid_evidence_tfidf_v2",
-            "framework": "scikit-learn",
+            "format_version": MODEL_FORMAT_VERSION,
+            "method": method,
+            "model_name": f"pathology_tfidf_{method}_v{MODEL_FORMAT_VERSION}",
+            "framework": "scikit-learn + xgboost" if method == "xgboost" else "scikit-learn",
             "variables": list(CORE_VARIABLES),
         }
 
@@ -207,84 +231,121 @@ class PathologyMLExtractor:
         seed: int = 13,
     ) -> "PathologyMLExtractor":
         _require_sklearn()
+        if self.method == "xgboost":
+            _require_xgboost()
         training = _build_training_rows(reports=reports, gold_rows=gold_rows)
         pipelines: dict[str, Any] = {}
         label_counts: dict[str, dict[str, int]] = {}
+        class_labels: dict[str, list[str]] = {}
+        constant_fields: list[str] = []
         for variable_name, rows in training.items():
             texts = [text for text, _ in rows]
             labels = [label for _, label in rows]
-            pipeline = _make_pipeline(seed=seed)
-            pipeline.fit(texts, labels)
+            classes = sorted(set(labels))
+            class_labels[variable_name] = classes
+            if len(classes) == 1:
+                constant_fields.append(variable_name)
+            # XGBClassifier requires contiguous integer classes; retain their
+            # original field labels in the artifact for exact decoding.
+            encoding = {label: index for index, label in enumerate(classes)}
+            targets = [encoding[label] for label in labels] if self.method == "xgboost" else labels
+            pipeline = _make_pipeline(seed=seed, method=self.method, single_class=len(classes) == 1)
+            pipeline.fit(texts, targets)
             pipelines[variable_name] = pipeline
-            counts: dict[str, int] = {}
-            for label in labels:
-                counts[label] = counts.get(label, 0) + 1
-            label_counts[variable_name] = counts
+            label_counts[variable_name] = {label: labels.count(label) for label in classes}
         self.pipelines = pipelines
         self.metadata = {
             **self.metadata,
             "trained": True,
-            "n_reports": len({report["report_id"] for report in (reports or load_synthetic_reports())}),
+            "n_reports": len({report["report_id"] for report in (reports if reports is not None else load_synthetic_reports())}),
             "label_counts": label_counts,
+            "class_labels": class_labels,
+            "constant_fields": constant_fields,
             "min_confidence": MIN_CONFIDENCE,
+            "score_kind": "decision_margin" if self.method == "svm" else "probability",
+            "seed": seed,
+            "training_source": "bundled synthetic reports" if reports is None else "provided labeled reports",
         }
         return self
 
     def save(self, path: str | Path | None = None) -> Path:
         _require_sklearn()
         import joblib
-
         if not self.is_ready:
             raise MLModelError("Cannot save an untrained ML extractor.")
-        target = Path(path) if path is not None else DEFAULT_MODEL_PATH
+        target = Path(path) if path is not None else model_path_for_method(self.method)
         target.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump({"pipelines": self.pipelines, "metadata": self.metadata}, target)
         return target
 
     @classmethod
-    def load(cls, path: str | Path | None = None) -> "PathologyMLExtractor":
+    def load(cls, path: str | Path | None = None, method: str | None = None) -> "PathologyMLExtractor":
         _require_sklearn()
         import joblib
-
-        target = Path(path) if path is not None else DEFAULT_MODEL_PATH
+        target = Path(path) if path is not None else model_path_for_method(method or "ml")
         if not target.exists():
             raise MLModelError(
-                f"ML model file not found at {target}. "
-                "Train it with: python scripts/train_ml_model.py"
+                f"ML model file not found at {target}. Train it with: python scripts/train_ml_model.py"
             )
-        payload = joblib.load(target)
+        try:
+            payload = joblib.load(target)
+        except (ImportError, OSError, ValueError, TypeError, EOFError) as error:
+            raise MLModelError(
+                f"Could not load ML artifact {target}. Rebuild it with: python scripts/train_ml_model.py"
+            ) from error
+        if not isinstance(payload, dict):
+            raise MLModelError("Malformed ML artifact. Rebuild with: python scripts/train_ml_model.py")
         pipelines = payload.get("pipelines")
         metadata = payload.get("metadata") or {}
-        if not isinstance(pipelines, dict) or not all(name in pipelines for name in CORE_VARIABLES):
-            raise MLModelError("ML model file is missing one or more variable pipelines.")
-        return cls(pipelines=pipelines, metadata=metadata)
+        artifact_method = metadata.get("method") if isinstance(metadata, dict) else None
+        if not isinstance(metadata, dict) or metadata.get("format_version") != MODEL_FORMAT_VERSION:
+            raise MLModelError(
+                "This ML artifact uses the retired hybrid format. Rebuild with: python scripts/train_ml_model.py"
+            )
+        if artifact_method not in MODEL_METHODS or (method is not None and artifact_method != method):
+            raise MLModelError(f"ML artifact method mismatch: requested {method}, found {artifact_method}.")
+        if not isinstance(pipelines, dict) or set(pipelines) != set(CORE_VARIABLES):
+            raise MLModelError("ML artifact is missing one or more variable pipelines.")
+        classes = metadata.get("class_labels", {})
+        if not isinstance(classes, dict) or any(not classes.get(name) for name in CORE_VARIABLES):
+            raise MLModelError("ML artifact is missing its field label mappings.")
+        return cls(method=artifact_method, pipelines=pipelines, metadata=metadata)
 
     def predict_fields(self, report_text: str) -> list[FieldPrediction]:
         if not self.is_ready:
             raise MLModelError("ML extractor is not trained or loaded.")
         if not isinstance(report_text, str) or not report_text.strip():
             raise MLModelError("Report text must be a non-empty string.")
-
         predictions: list[FieldPrediction] = []
         for variable_name in CORE_VARIABLES:
             pipeline = self.pipelines[variable_name]
-            proba = pipeline.predict_proba([report_text])[0]
-            classes = list(pipeline.classes_)
-            best_index = int(proba.argmax())
-            label = str(classes[best_index])
-            confidence = float(proba[best_index])
-            probabilities = {
-                str(class_name): float(score)
-                for class_name, score in zip(classes, proba)
-            }
-            predictions.append(
-                FieldPrediction(
-                    variable_name=variable_name,
-                    label=label,
-                    confidence=confidence,
-                    probabilities=probabilities,
-                )
+            raw_classes = list(pipeline.classes_)
+            classes = (
+                [self.metadata["class_labels"][variable_name][int(label)] for label in raw_classes]
+                if self.method == "xgboost" else [str(label) for label in raw_classes]
             )
+            if len(classes) == 1:
+                predictions.append(FieldPrediction(
+                    variable_name, classes[0], 1.0, {}, score_kind="constant",
+                ))
+            elif self.method == "svm":
+                margins = pipeline.decision_function([report_text])[0]
+                if len(classes) == 2:
+                    scores = [-float(margins), float(margins)]
+                else:
+                    scores = [float(score) for score in margins]
+                best_index = max(range(len(scores)), key=scores.__getitem__)
+                predictions.append(FieldPrediction(
+                    variable_name, classes[best_index], scores[best_index], {},
+                    score_kind="decision_margin", decision_scores=dict(zip(classes, scores)),
+                ))
+            else:
+                proba = pipeline.predict_proba([report_text])[0]
+                best_index = int(proba.argmax())
+                predictions.append(FieldPrediction(
+                    variable_name, classes[best_index], float(proba[best_index]),
+                    dict(zip(classes, (float(score) for score in proba))),
+                ))
         return predictions
 
 
@@ -303,9 +364,11 @@ def _anchor_value(
         for match in active_matches
         if _normalize_value(variable_name, match[1]).casefold() == normalized.casefold()
     ]
-    if not matching:
+    if not matching and not all_matches:
         # Fall back to a direct lexical search for the predicted value.
-        pattern = re.compile(re.escape(normalized), re.IGNORECASE)
+        # Never recover a known superseded mention, or match a valid category
+        # as a prefix of an invalid one (for example, pN0 inside pN0a).
+        pattern = re.compile(rf"(?<!\w){re.escape(normalized)}(?!\w)", re.IGNORECASE)
         direct = [
             (match.group(0), match.group(0), match.start(), match.end())
             for match in pattern.finditer(report_text)
@@ -319,7 +382,7 @@ def _anchor_value(
         {
             _normalize_value(variable_name, match[1])
             for match in active_matches
-            if _normalize_value(variable_name, match[1]).casefold() != normalized.casefold()
+            if _conflict_key(variable_name, match[1]) != _conflict_key(variable_name, normalized)
         }
     )
     return normalized, evidence, alternatives
@@ -328,6 +391,11 @@ def _anchor_value(
 def _prediction_is_decisive(prediction: FieldPrediction) -> bool:
     """Return True when the top label is sufficiently preferred over alternatives."""
 
+    if prediction.score_kind == "constant":
+        return True
+    if prediction.score_kind == "decision_margin":
+        ranked = sorted((prediction.decision_scores or {}).values(), reverse=True)
+        return len(ranked) >= 2 and ranked[0] - ranked[1] >= MIN_MARGIN
     if prediction.confidence < MIN_CONFIDENCE:
         return False
     ranked = sorted(prediction.probabilities.values(), reverse=True)
@@ -342,15 +410,12 @@ def _manual_review_variable(
     confidence_note: str,
     reason: str,
 ) -> tuple[VariableExtraction, list[QAIssue]]:
-    status, status_evidence, note = _documented_no_value(variable_name, report_text)
-    evidence = [status_evidence] if status_evidence else None
-    description = f"{reason} {note}".strip()
+    description = reason
     issue = QAIssue(
         issue_type=QAIssueType.MANUAL_REVIEW,
         variable_name=variable_name,  # type: ignore[arg-type]
         description=description,
         severity="medium",
-        evidence=evidence,
         suggestion="Review the field manually; low-confidence or unanchored ML output was withheld.",
     )
     return (
@@ -358,7 +423,6 @@ def _manual_review_variable(
             variable_name=variable_name,  # type: ignore[arg-type]
             extracted_value=None,
             documentation_status=DocumentationStatus.MANUAL_REVIEW_REQUIRED,
-            evidence=evidence,
             notes=f"{confidence_note} {description}",
         ),
         [issue],
@@ -372,7 +436,12 @@ def _variable_from_prediction(
     issues: list[QAIssue] = []
     variable_name = prediction.variable_name
     decoded_value, forced_status = _decode_label(prediction.label)
-    confidence_note = f"ML confidence={prediction.confidence:.2f}."
+    if prediction.score_kind == "decision_margin":
+        confidence_note = f"SVM decision margin={prediction.confidence:.3f} (uncalibrated; not a probability)."
+    elif prediction.score_kind == "constant":
+        confidence_note = "Only one training class was observed; no confidence estimate is available."
+    else:
+        confidence_note = f"Model probability={prediction.confidence:.3f} (uncalibrated)."
     decisive = _prediction_is_decisive(prediction)
 
     if forced_status in {
@@ -394,10 +463,20 @@ def _variable_from_prediction(
             active, _ = _resolve_current_matches(report_text, matches)
             paired: list[tuple[str, EvidenceSpan]] = []
             seen: set[str] = set()
-            for match in active:
+            groups = _distinct_match_groups(variable_name, active)
+            distinct_matches = [
+                _choose_best_match(group, variable_name) or group[0]
+                for group in groups.values()
+            ]
+            # Nested histology patterns can describe one mention at different
+            # levels of detail. One overlapping span cannot establish conflict.
+            distinct_matches.sort(key=lambda match: match[3] - match[2], reverse=True)
+            for match in distinct_matches:
                 value = _normalize_value(variable_name, match[1])
-                key = value.casefold()
+                key = _conflict_key(variable_name, value)
                 if key in seen:
+                    continue
+                if any(match[2] < span.end_offset and span.start_offset < match[3] for _, span in paired):
                     continue
                 span = _make_evidence(report_text, match[2], match[3])
                 if span is None:
@@ -439,12 +518,7 @@ def _variable_from_prediction(
             )
 
         status, status_evidence, note = _documented_no_value(variable_name, report_text)
-        # Prefer the ML-forced semantic status when the report supports a no-value state.
-        final_status = (
-            forced_status
-            if status_evidence or forced_status != DocumentationStatus.NOT_DOCUMENTED
-            else status
-        )
+        final_status = forced_status
         evidence = [status_evidence] if status_evidence else None
         if final_status == DocumentationStatus.NEGATED and not evidence:
             matches = _find_all_matches(report_text, PATTERNS[variable_name])
@@ -465,6 +539,27 @@ def _variable_from_prediction(
                 report_text,
                 confidence_note,
                 "ML predicted cannot-be-assigned without exact supporting evidence.",
+            )
+        if final_status == DocumentationStatus.NOT_DOCUMENTED:
+            if status_evidence is not None and status != final_status:
+                return _manual_review_variable(
+                    variable_name, report_text, confidence_note,
+                    "ML predicted not-documented, but the report explicitly supports a different documentation state.",
+                )
+            matches = _find_all_matches(report_text, PATTERNS[variable_name])
+            active, _ = _resolve_current_matches(report_text, matches)
+            if active:
+                return _manual_review_variable(
+                    variable_name, report_text, confidence_note,
+                    "ML predicted not-documented, but field mentions are present; no replacement value was inferred.",
+                )
+        if not evidence_text_supports_status(
+            variable_name, final_status, [span.text for span in evidence or []],
+            context_texts=[local_evidence_context(report_text, span.start_offset, span.end_offset) for span in evidence or []],
+        ):
+            return _manual_review_variable(
+                variable_name, report_text, confidence_note,
+                "The predicted documentation state was not supported by exact report evidence.",
             )
         issue_type = (
             QAIssueType.NEGATED
@@ -497,7 +592,7 @@ def _variable_from_prediction(
         )
 
     assert decoded_value is not None
-    value, evidence, _unused_alternatives = _anchor_value(
+    value, evidence, alternatives = _anchor_value(
         variable_name, decoded_value, report_text
     )
     if value is None or evidence is None:
@@ -531,6 +626,12 @@ def _variable_from_prediction(
                 notes=f"{confidence_note} {note}",
             ),
             issues,
+        )
+
+    if alternatives:
+        return _manual_review_variable(
+            variable_name, report_text, confidence_note,
+            "Other current field values are documented; resolve the classifier's prediction manually.",
         )
 
     # Exact anchoring is the primary safety gate. Low absolute multiclass
@@ -635,41 +736,27 @@ def ml_extract(
     report_text: str,
     report_id: str,
     model: PathologyMLExtractor | None = None,
+    method: str = "ml",
 ) -> ExtractionResult:
-    """Run the local ML extractor and return a schema-compatible result."""
+    """Extract only the selected classifier's predictions, then validate evidence."""
 
-    extractor = model or get_default_ml_extractor()
+    extractor = model or get_default_ml_extractor(method)
+    if extractor.method != method:
+        raise MLModelError(f"Requested {method} but received a {extractor.method} model.")
     predictions = extractor.predict_fields(report_text)
-    # The classifier is trained on a deliberately small synthetic cohort and
-    # cannot enumerate every future measurement, TNM category, or wording as a
-    # closed class. Generate values from explicit report evidence first, then
-    # retain the model output as contextual provenance rather than allowing an
-    # unseen-but-documented value to be withheld.
-    candidate_result = evidence_first_extract(report_text, report_id)
-    candidates = {
-        variable.variable_name: variable for variable in candidate_result.variables
-    }
+    if len(predictions) != len(CORE_VARIABLES) or {p.variable_name for p in predictions} != set(CORE_VARIABLES):
+        raise MLModelError("ML predictions must contain each core variable exactly once.")
     variables: list[VariableExtraction] = []
-    issues: list[QAIssue] = [issue.model_copy(deep=True) for issue in candidate_result.qa_issues]
+    issues: list[QAIssue] = []
     for prediction in predictions:
-        candidate = candidates[prediction.variable_name].model_copy(deep=True)
-        if candidate.extracted_value is None:
-            model_note = (
-                "No evidence-anchored candidate was found; a classifier-only "
-                f"suggestion was withheld (confidence={prediction.confidence:.2f})."
-            )
-        else:
-            model_note = (
-                "Evidence-anchored hybrid candidate selected "
-                f"(classifier confidence={prediction.confidence:.2f})."
-            )
-        candidate.notes = f"{model_note} {candidate.notes or ''}".strip()
-        variable = candidate
+        variable, field_issues = _variable_from_prediction(prediction, report_text)
+        variable.notes = f"{MODEL_LABELS[method]}. {variable.notes or ''}".strip()
         variables.append(variable)
+        issues.extend(field_issues)
     priority, reason = _issue_priority(issues)
     return ExtractionResult(
         report_id=report_id,
-        method="ml",
+        method=method,
         variables=variables,
         qa_issues=issues,
         manual_review_required=priority != "low",
@@ -679,17 +766,30 @@ def ml_extract(
     )
 
 
-@lru_cache(maxsize=1)
-def get_default_ml_extractor() -> PathologyMLExtractor:
-    """Load the on-disk model, or train and persist one from bundled synthetic data."""
+@lru_cache(maxsize=6)
+def _load_cached_ml_extractor(
+    method: str, path: str, mtime_ns: int, size: int,
+) -> PathologyMLExtractor:
+    """Keep only artifacts with the same path and on-disk revision in memory."""
 
-    if DEFAULT_MODEL_PATH.exists():
-        return PathologyMLExtractor.load(DEFAULT_MODEL_PATH)
-    extractor = PathologyMLExtractor().train()
-    extractor.save(DEFAULT_MODEL_PATH)
-    get_default_ml_extractor.cache_clear()
-    return PathologyMLExtractor.load(DEFAULT_MODEL_PATH)
+    return PathologyMLExtractor.load(path, method=method)
+
+
+def get_default_ml_extractor(method: str = "ml") -> PathologyMLExtractor:
+    """Load an up-to-date artifact; never train or fall back during app use."""
+
+    path = model_path_for_method(method).resolve()
+    try:
+        revision = path.stat()
+    except FileNotFoundError as error:
+        raise MLModelError(
+            f"{MODEL_LABELS[method]} artifact is unavailable. Create the local models "
+            "with: python scripts/train_ml_model.py"
+        ) from error
+    except OSError as error:
+        raise MLModelError(f"Could not inspect ML artifact {path}.") from error
+    return _load_cached_ml_extractor(method, str(path), revision.st_mtime_ns, revision.st_size)
 
 
 def reset_ml_extractor_cache() -> None:
-    get_default_ml_extractor.cache_clear()
+    _load_cached_ml_extractor.cache_clear()

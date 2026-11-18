@@ -7,6 +7,8 @@ from typing import Any, Iterable
 
 from streamlit.testing.v1 import AppTest
 
+from src.ml_model import MODEL_LABELS, MODEL_METHODS
+
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 PASTE_APPROVAL_LABEL = (
@@ -86,6 +88,16 @@ def test_paste_approval_is_content_bound_and_loader_is_cleared() -> None:
 def test_sample_extraction_review_comparison_evaluation_and_audit_flow() -> None:
     app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     _single_labeled(app.button, "Load sample report").click().run()
+    method_selector = _single_labeled(app.selectbox, "Extraction method")
+    assert tuple(MODEL_METHODS) == ("ml", "svm", "xgboost")
+    assert method_selector.options == [
+        f"{MODEL_LABELS[method]} (demo/unvalidated)" for method in MODEL_METHODS
+    ]
+    assert not any("regex" in option.lower() or "rule" in option.lower()
+                   for option in method_selector.options)
+    _single_labeled(
+        app.button, "Model details — demo/unvalidated"
+    )
     _single_labeled(app.button, "Run extraction").click().run()
     _assert_no_app_exceptions(app)
     _single_labeled(app.text_input, "Assigned reviewer").set_value("Test Reviewer").run()
@@ -119,7 +131,7 @@ def test_sample_extraction_review_comparison_evaluation_and_audit_flow() -> None
     assert completed_snapshot.source_report_digest.startswith("sha256:")
 
     _single_labeled(app.radio, "Navigation").set_value("Comparison").run()
-    _single_labeled(app.button, "Run all methods").click().run()
+    _single_labeled(app.button, "Run all models").click().run()
     _assert_no_app_exceptions(app)
     comparison_frames = [
         frame.value for frame in app.dataframe
@@ -127,17 +139,23 @@ def test_sample_extraction_review_comparison_evaluation_and_audit_flow() -> None
     ]
     assert len(comparison_frames) == 1
     assert list(comparison_frames[0].columns) == [
-        "Field", "Baseline", "Evidence-first", "ML", "Agreement"
+        "Field", "Logistic regression", "Linear SVM", "XGBoost", "Agreement"
     ]
     assert len(comparison_frames[0]) == 4
+    report_id = app.session_state["active_report_id"]
+    assert set(app.session_state["extraction_results"][report_id]) == set(MODEL_METHODS)
 
     _single_labeled(app.button, "Evaluation").click().run()
     _single_labeled(app.button, "Run synthetic evaluation").click().run()
     _assert_no_app_exceptions(app)
     comparison = app.session_state["evaluation_comparison"]
-    assert comparison.baseline_metrics.report_count == 8
-    assert comparison.evidence_first_metrics.fields_evaluated == 32
+    assert set(comparison.model_metrics) == set(MODEL_METHODS)
+    for method, metrics in comparison.model_metrics.items():
+        assert metrics.report_count == 8
+        assert metrics.method == method
+        assert metrics.fields_evaluated == 32
     assert app.dataframe
+    assert any("training-set demonstration" in caption.value for caption in app.caption)
     metric_labels = {metric.label for metric in app.metric}
     assert "Median review time / report" in metric_labels
     assert "Field acceptance rate" in metric_labels
@@ -147,3 +165,90 @@ def test_sample_extraction_review_comparison_evaluation_and_audit_flow() -> None
     _single_labeled(app.radio, "Navigation").set_value("Audit & Export").run()
     _assert_no_app_exceptions(app)
     assert len(app.session_state["audit_records"]) == 4
+
+
+def test_all_ml_models_are_available_in_model_details() -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=20).run()
+    _single_labeled(app.button, "Load sample report").click().run()
+
+    method_selector = _single_labeled(app.selectbox, "Extraction method")
+    assert len(method_selector.options) == 3
+
+    _single_labeled(
+        app.button, "Model details — demo/unvalidated"
+    ).click().run()
+    _assert_no_app_exceptions(app)
+    assert _single_labeled(app.button, "Run selected model")
+    details_selector = _single_labeled(app.selectbox, "Model")
+    assert len(details_selector.options) == 3
+    details_selector.select("svm").run()
+    _assert_no_app_exceptions(app)
+    assert _single_labeled(app.selectbox, "Model").value == "svm"
+    _single_labeled(app.selectbox, "Model").select("xgboost").run()
+    _assert_no_app_exceptions(app)
+    assert _single_labeled(app.selectbox, "Model").value == "xgboost"
+    assert any(
+        "eight synthetic reports" in warning.value
+        and "not clinically validated" in warning.value
+        for warning in app.warning
+    )
+
+
+def test_retired_workspace_method_migrates_to_logistic_regression() -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=20)
+    app.session_state["workspace_method"] = "baseline"
+    app.session_state["pending_rerun_method"] = "both"
+    app.run()
+    _assert_no_app_exceptions(app)
+    assert app.session_state["workspace_method"] == "ml"
+    assert app.session_state["pending_rerun_method"] is None
+
+
+def test_model_suite_migration_invalidates_live_results_and_preserves_review_drafts() -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=20)
+    draft = {"tumor_size": {"action": "corrected", "value": "3.2 cm"}}
+    app.session_state["model_suite_version"] = "legacy"
+    app.session_state["extraction_results"] = {"REPORT": {"ml": {"legacy": True}}}
+    app.session_state["review_decisions"] = {"REPORT::ml": draft}
+    app.session_state["review_baselines"] = {"REPORT::ml": {}}
+    app.run()
+    _assert_no_app_exceptions(app)
+    assert app.session_state["extraction_results"] == {}
+    assert app.session_state["review_decisions"]["REPORT::ml"] == draft
+    assert any("extraction models have changed" in warning.value for warning in app.warning)
+
+
+def test_completed_review_status_requires_matching_live_extraction_provenance() -> None:
+    app = AppTest.from_string(
+        """
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+import streamlit as st
+from app import _case_status, _initialize_state
+
+_initialize_state()
+timestamp = datetime(2026, 11, 17, tzinfo=timezone.utc)
+result = SimpleNamespace(model_version="version-1", source_report_digest="digest-1", timestamp=timestamp)
+st.session_state.extraction_results = {"REPORT": {"ml": result}}
+st.session_state.review_snapshots = [SimpleNamespace(
+    report_id="REPORT", method="ml", model_version="version-1",
+    source_report_digest="digest-1", extraction_timestamp=timestamp.isoformat(),
+)]
+st.text(_case_status("REPORT", "ml"))
+result.model_version = "version-2"
+st.text(_case_status("REPORT", "ml"))
+result.model_version = "version-1"
+result.source_report_digest = "digest-2"
+st.text(_case_status("REPORT", "ml"))
+result.source_report_digest = "digest-1"
+result.timestamp = timestamp + timedelta(seconds=1)
+st.text(_case_status("REPORT", "ml"))
+st.session_state.extraction_results = {}
+st.text(_case_status("REPORT", "ml"))
+""",
+        default_timeout=20,
+    ).run()
+    _assert_no_app_exceptions(app)
+    assert [element.value for element in app.text] == [
+        "Completed", "Needs review", "Needs review", "Needs review", "Needs review"
+    ]

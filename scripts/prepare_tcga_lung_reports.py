@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and prepare TCGA lung pathology reports for OncoExtractAI-QA.
+"""Download and prepare TCGA lung pathology reports for OncoExtractSI.
 
 This script downloads pathology reports from the GDC API for TCGA-LUAD and
 TCGA-LUSC cohorts, extracts text content, and outputs them in the project's

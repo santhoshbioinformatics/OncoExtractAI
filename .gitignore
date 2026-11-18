@@ -5,6 +5,7 @@
 .vscode/
 
 # Python environments and caches
+/.venv
 .venv/
 venv/
 **/.venv/
@@ -31,6 +32,8 @@ outputs/*
 models/*.joblib
 
 # Real-world/raw datasets are local-only and are not demo assets
+/Final dataset/
+/OncoExtractAI_Data/
 data/raw/
 data/processed/
 

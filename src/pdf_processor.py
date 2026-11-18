@@ -42,7 +42,10 @@ def inspect_pdf_page_count(filename: str, payload: bytes) -> int:
     validate_pdf_upload(filename, payload)
     try:
         import pymupdf as fitz
+    except ImportError as error:
+        raise PDFProcessingError("PyMuPDF is required for PDF processing.") from error
 
+    try:
         document = fitz.open(stream=payload, filetype="pdf")
     except Exception as error:
         raise PDFProcessingError(f"The PDF is malformed or unreadable: {error}") from error

@@ -131,7 +131,7 @@ class ReviewSnapshot(BaseModel):
 
     review_id: str
     report_id: str
-    method: Literal["baseline", "evidence_first", "ml"]
+    method: Literal["ml", "svm", "xgboost", "baseline", "evidence_first"]
     model_version: str = "unversioned"
     source_report_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     extraction_timestamp: str | None = None
@@ -165,7 +165,7 @@ class AuditRecord(BaseModel):
     audit_id: str
     review_id: str
     report_id: str
-    method: Literal["baseline", "evidence_first", "ml"]
+    method: Literal["ml", "svm", "xgboost", "baseline", "evidence_first"]
     model_version: str = "unversioned"
     source_report_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     extraction_timestamp: str | None = None

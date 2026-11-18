@@ -1,5 +1,5 @@
 """
-Utility functions for OncoExtractAI-QA.
+Utility functions for OncoExtractSI.
 Handles file I/O, text processing, and common helpers.
 """
 

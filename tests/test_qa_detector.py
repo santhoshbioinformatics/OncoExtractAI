@@ -2,7 +2,6 @@
 
 import unittest
 
-from src.extractor import evidence_first_extract
 from src.qa_detector import QADetector
 from src.schemas import (
     CORE_VARIABLES,
@@ -18,7 +17,7 @@ from src.schemas import (
 def missing_result(issues=None):
     return ExtractionResult(
         report_id="TEST-QA",
-        method="evidence_first",
+        method="ml",
         variables=[
             VariableExtraction(
                 variable_name=name,
@@ -31,6 +30,33 @@ def missing_result(issues=None):
         manual_review_required=True,
         review_priority="medium",
         review_priority_reason="Fixture contains documentation issues.",
+    )
+
+
+def clean_result(report):
+    """Handcrafted classifier output, independent of the evidence checker."""
+
+    values = {
+        "histologic_diagnosis": "Invasive adenocarcinoma",
+        "tumor_size": "3.2 cm",
+        "pathological_t_category": "pT2a",
+        "pathological_n_category": "pN0",
+    }
+    variables = []
+    for name, value in values.items():
+        start = report.index(value)
+        variables.append(VariableExtraction(
+            variable_name=name,
+            extracted_value=value,
+            documentation_status=DocumentationStatus.SUPPORTED,
+            evidence=[EvidenceSpan(text=value, start_offset=start, end_offset=start + len(value))],
+        ))
+    return ExtractionResult(
+        report_id="CLEAN",
+        method="ml",
+        variables=variables,
+        manual_review_required=False,
+        review_priority="low",
     )
 
 
@@ -47,7 +73,7 @@ class TestQADetector(unittest.TestCase):
             "Eight nodes are negative for metastasis. "
             "Pathological N category: pN0."
         )
-        result = evidence_first_extract(report, "CLEAN")
+        result = clean_result(report)
         updated = self.detector.run_full_qa(report, result)
 
         self.assertFalse(updated.qa_issues)
@@ -60,7 +86,7 @@ class TestQADetector(unittest.TestCase):
             "ADDENDUM:\nThis addendum explicitly supersedes the preliminary values.\n"
             "REVISED FINAL DIAGNOSIS:\nTumor size: 4.1 cm. Pathological T category: pT2b."
         )
-        result = evidence_first_extract(report, "AMENDED")
+        result = missing_result()
         issues = self.detector.detect_issues(report, result)
         superseded = [
             issue for issue in issues if issue.issue_type == QAIssueType.SUPERSEDED
@@ -79,7 +105,7 @@ class TestQADetector(unittest.TestCase):
             "FINAL DIAGNOSIS:\nInvasive adenocarcinoma.\n"
             "ADDENDUM:\nA stain confirms the diagnosis."
         )
-        result = evidence_first_extract(report, "ADDENDUM")
+        result = missing_result()
         issues = self.detector.detect_issues(report, result)
         self.assertFalse(
             any(issue.issue_type == QAIssueType.SUPERSEDED for issue in issues)
@@ -115,7 +141,7 @@ class TestQADetector(unittest.TestCase):
         ]
         result = ExtractionResult(
             report_id="NODES",
-            method="evidence_first",
+            method="ml",
             variables=variables,
             manual_review_required=True,
             review_priority="medium",
@@ -164,7 +190,7 @@ class TestQADetector(unittest.TestCase):
             "PRELIMINARY DIAGNOSIS:\nPathological T category: pT1c.\n"
             "REVISED FINAL DIAGNOSIS:\nPathological T category: pT2b."
         )
-        result = evidence_first_extract(report, "IDEMPOTENT")
+        result = missing_result()
         once = self.detector.run_full_qa(report, result)
         count = len(once.qa_issues)
         twice = self.detector.run_full_qa(report, once)
@@ -177,7 +203,7 @@ class TestQADetector(unittest.TestCase):
             "Lymph Node Involvement:\n"
             "Seven nodes negative for tumor (0/7)."
         )
-        result = evidence_first_extract(report, "SYNOPTIC-GAP")
+        result = missing_result()
 
         updated = self.detector.run_full_qa(report, result)
         stage_gaps = [

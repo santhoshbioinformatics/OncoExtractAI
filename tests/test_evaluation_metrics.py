@@ -10,6 +10,7 @@ import pytest
 from src.evaluation import Evaluator
 from src.exporter import evaluation_comparison_csv
 from src.schemas import (
+    CORE_VARIABLES,
     ComparisonResult,
     DocumentationStatus,
     EvidenceSpan,
@@ -17,6 +18,46 @@ from src.schemas import (
     GoldAnnotation,
     VariableExtraction,
 )
+
+
+def test_three_model_evaluation_requires_matched_complete_cohorts() -> None:
+    report_id = "THREE-MODEL-EVAL"
+    text = "No target variables are documented."
+    result = ExtractionResult(
+        report_id=report_id,
+        method="ml",
+        variables=[
+            VariableExtraction(variable_name=name, documentation_status="not_documented")
+            for name in CORE_VARIABLES
+        ],
+        manual_review_required=True,
+        review_priority="medium",
+    )
+    gold = [
+        GoldAnnotation(
+            report_id=report_id, variable_name=name,
+            documentation_status="not_documented", manual_review_required=True,
+        )
+        for name in CORE_VARIABLES
+    ]
+    cohorts = {
+        method: [result.model_copy(update={"method": method})]
+        for method in ("ml", "svm", "xgboost")
+    }
+    evaluator = Evaluator()
+    comparison = evaluator.compare_models(cohorts, gold, {report_id: text})
+    assert set(comparison.model_metrics) == {"ml", "svm", "xgboost"}
+    assert all(item.fields_evaluated == 4 for item in comparison.model_metrics.values())
+    assert all(item.documentation_status_accuracy == 1 for item in comparison.model_metrics.values())
+    with pytest.raises(ValueError, match="exactly"):
+        evaluator.compare_models({"ml": cohorts["ml"]}, gold, {report_id: text})
+    with pytest.raises(ValueError, match="Expected only svm"):
+        evaluator.compare_models({**cohorts, "svm": cohorts["ml"]}, gold, {report_id: text})
+    with pytest.raises(ValueError, match="same report IDs"):
+        evaluator.compare_models(
+            {**cohorts, "svm": [result.model_copy(update={"method": "svm", "report_id": "OTHER"})]},
+            gold, {report_id: text},
+        )
 
 
 REPORT = "Diagnosis: Invasive adenocarcinoma. Tumor size: 3.2 cm. pT2a. pN0."
@@ -161,13 +202,16 @@ def test_appropriate_abstention_uses_only_fields_expected_to_abstain() -> None:
     assert all(item.recall is None for item in metrics.variable_metrics)
 
     comparison = ComparisonResult(
-        baseline_metrics=metrics.model_copy(update={"method": "baseline"}),
-        evidence_first_metrics=metrics,
+        model_metrics={
+            method: metrics.model_copy(update={"method": method})
+            for method in ("ml", "svm", "xgboost")
+        },
     )
     rows = list(csv.DictReader(io.StringIO(evaluation_comparison_csv(comparison))))
     assert {row["export_label"] for row in rows} == {"Illustrative synthetic results"}
     undefined = [row for row in rows if row["metric"] == "overall_precision"]
-    assert len(undefined) == 2
+    assert len(undefined) == 3
+    assert {row["method"] for row in rows} == {"ml", "svm", "xgboost"}
     assert all(row["denominator"] == "0" and row["rate"] == "N/A" for row in undefined)
 
 

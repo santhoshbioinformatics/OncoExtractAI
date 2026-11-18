@@ -1,4 +1,4 @@
-# OncoExtractAI-QA — Final Report Outline
+# OncoExtractSI — Final Report Outline
 
 **Project:** Evidence-grounded, human-in-the-loop abstraction from lung pathology text  
 **Prototype:** Local Streamlit research application using eight synthetic LUAD/LUSC reports  
@@ -7,7 +7,7 @@
 ## 1. Abstract
 
 - Problem: pathology variables are difficult to abstract reliably from free text, especially when documentation is missing, conflicting, uncertain, negated, or amended.
-- Approach: compare a rule-based baseline with an evidence-first QA workflow for histologic diagnosis, tumor size, pT, and pN.
+- Approach: compare three supervised classifiers using TF-IDF with logistic regression, Linear SVM, and XGBoost for histologic diagnosis, tumor size, pT, and pN.
 - Safety design: require exact evidence for proposed values, preserve distinct documentation states, abstain when appropriate, and route difficult cases to human review.
 - Setting: eight visibly watermarked synthetic reports and 32 reference annotations.
 - Contribution: a transparent local workflow joining extraction, evidence inspection, review decisions, audit history, and export.
@@ -45,13 +45,13 @@ Every report starts with `SYNTHETIC DEMONSTRATION REPORT — NO REAL PATIENT DAT
 | `SYN-LUAD-007` | Uncertain diagnosis/size and provisional pT |
 | `SYN-LUSC-008` | Explicitly negated malignancy |
 
-These handcrafted reports are a functional acceptance set, not a representative patient cohort or a clinical validation dataset.
+These handcrafted reports are both the current training set and a functional acceptance set. They are not an independent test set, a representative patient cohort, or a clinical validation dataset.
 
 ## 5. System workflow
 
 1. Select a synthetic report or enter text approved for local research use.
-2. Run baseline or evidence-first extraction.
-3. Validate the structured result.
+2. Select logistic regression, Linear SVM, or XGBoost; optionally run all three for comparison. Each classifier predicts its own field values/documentation states.
+3. Validate the structured result and withhold predictions lacking source support; shared checks do not generate replacement answers.
 4. Check each populated evidence span against the exact source substring and zero-based, end-exclusive offsets.
 5. Detect documentation issues and assign an understandable review priority.
 6. Let the reviewer accept, correct, reject, or flag every field.
@@ -109,7 +109,9 @@ Any dashboard or exported summary must be labeled **Illustrative synthetic resul
 - Types and validation: `src/schemas.py`
 - Input normalization and direct-identifier checks: `src/report_input.py`
 - Extraction/validation/QA orchestration: `src/workflow.py`
-- Extraction: `src/extractor.py`
+- Shared evidence-support helpers (no standalone rule-based extraction): `src/extractor.py`
+- Three supervised classifiers and artifact loading: `src/ml_model.py`
+- Train all three models: `python scripts/train_ml_model.py` (`--method ml|svm|xgboost` selects one)
 - Evidence checks: `src/evidence_validator.py`
 - Documentation QA and priority: `src/qa_detector.py`
 - Evaluation: `src/evaluation.py`
@@ -124,7 +126,10 @@ Any dashboard or exported summary must be labeled **Illustrative synthetic resul
 
 - Eight handcrafted reports cannot establish real-world validity, safety, or efficiency.
 - The reference labels have no independent second annotator or adjudication.
-- Rule/regex extraction remains sensitive to wording and section layout.
+- Closed-set classifiers may withhold previously unseen measurements or labels; exact source support does not expand the trained label vocabulary.
+- Shared evidence-support checks remain sensitive to wording and section layout.
+- In-sample synthetic scores cannot establish model generalization or identify a clinically suitable winner.
+- SVM margins are not calibrated probabilities; no model score establishes clinical confidence.
 - The local prototype lacks production authentication, access control, retention policy, and clinical governance.
 
 ## 10. Recommended next milestone

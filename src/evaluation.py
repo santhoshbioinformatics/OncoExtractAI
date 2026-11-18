@@ -1,5 +1,5 @@
 """
-Evaluation metrics for OncoExtractAI-QA.
+Evaluation metrics for OncoExtractSI.
 Computes precision, recall, F1, and other metrics for extraction methods.
 """
 
@@ -542,71 +542,22 @@ class Evaluator:
             variable_metrics=variable_metrics,
         )
 
-    def compare_methods(
+    def compare_models(
         self,
-        baseline_extractions: List[ExtractionResult],
-        evidence_first_extractions: List[ExtractionResult],
+        model_extractions: Dict[str, List[ExtractionResult]],
         gold_annotations: List[GoldAnnotation],
-        report_texts: Dict[str, str]
+        report_texts: Dict[str, str],
     ) -> ComparisonResult:
-        """Compare baseline and evidence-first methods."""
-        self._validate_cohort(
-            baseline_extractions,
-            gold_annotations,
-            report_texts,
-            expected_method="baseline",
-        )
-        self._validate_cohort(
-            evidence_first_extractions,
-            gold_annotations,
-            report_texts,
-            expected_method="evidence_first",
-        )
-        if {item.report_id for item in baseline_extractions} != {
-            item.report_id for item in evidence_first_extractions
-        }:
-            raise ValueError("Baseline and evidence-first cohorts must contain the same reports.")
-        baseline_metrics = self.compute_overall_metrics(
-            baseline_extractions, gold_annotations, report_texts
-        )
-        evidence_first_metrics = self.compute_overall_metrics(
-            evidence_first_extractions, gold_annotations, report_texts
-        )
-
-        return ComparisonResult(
-            baseline_metrics=baseline_metrics,
-            evidence_first_metrics=evidence_first_metrics,
-            unsupported_rate_reduction=(
-                round(
-                    baseline_metrics.unsupported_extraction_rate
-                    - evidence_first_metrics.unsupported_extraction_rate,
-                    4,
-                )
-                if baseline_metrics.unsupported_extraction_rate is not None
-                and evidence_first_metrics.unsupported_extraction_rate is not None
-                else None
-            ),
-            precision_improvement=(
-                round(
-                    evidence_first_metrics.overall_precision
-                    - baseline_metrics.overall_precision,
-                    4,
-                )
-                if baseline_metrics.overall_precision is not None
-                and evidence_first_metrics.overall_precision is not None
-                else None
-            ),
-            recall_change=(
-                round(
-                    evidence_first_metrics.overall_recall
-                    - baseline_metrics.overall_recall,
-                    4,
-                )
-                if baseline_metrics.overall_recall is not None
-                and evidence_first_metrics.overall_recall is not None
-                else None
-            ),
-            coverage_change=round(
-                evidence_first_metrics.coverage - baseline_metrics.coverage, 4
-            ),
-        )
+        """Score all three classifiers against the exact same reports and gold."""
+        if set(model_extractions) != {"ml", "svm", "xgboost"}:
+            raise ValueError("Comparison requires exactly ml, svm, and xgboost cohorts.")
+        metrics = {}
+        for method in ("ml", "svm", "xgboost"):
+            extractions = model_extractions[method]
+            self._validate_cohort(
+                extractions, gold_annotations, report_texts, expected_method=method
+            )
+            metrics[method] = self.compute_overall_metrics(
+                extractions, gold_annotations, report_texts
+            )
+        return ComparisonResult(model_metrics=metrics)

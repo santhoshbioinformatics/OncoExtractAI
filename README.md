@@ -1,6 +1,6 @@
-# OncoExtractAI-QA
+# OncoExtractSI
 
-OncoExtractAI-QA is a local, evidence-grounded review assistant for abstracting four variables from lung pathology text: histologic diagnosis, tumor size, pathological T category, and pathological N category. It compares a conventional rule-based baseline, an evidence-first QA workflow, and a local machine-learning extractor, shows supporting text, surfaces documentation problems, supports human review, and exports reviewed results.
+OncoExtractSI is a local, evidence-grounded review assistant for abstracting four variables from lung pathology text: histologic diagnosis, tumor size, pathological T category, and pathological N category. Its three local supervised models pair TF-IDF text features with logistic regression, Linear SVM, or XGBoost. Each classifier supplies its own predictions. Shared evidence validation checks exact source support, abstention, documentation issues, and manual-review needs; standalone rule-based extraction models have been removed.
 
 > **Research prototype — not for diagnosis, treatment, staging decisions, or clinical use.** The bundled demonstration reports are wholly synthetic and contain no real patient data. Evaluation results derived from them must be labeled **Illustrative synthetic results**.
 
@@ -15,10 +15,20 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+python scripts/train_ml_model.py
 python -m streamlit run app.py
 ```
 
 On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1`.
+
+On this Mac, `.venv` links to `~/.venvs/oncoextractai-qa-py313`, outside
+cloud-synced Documents. Keep that external environment local so Python packages
+cannot be offloaded into cloud placeholders. The original environment is
+preserved under the ignored `venv/` backup directory. Existing activation and
+`.venv/bin/python` commands still work. VS Code defaults to the external
+interpreter directly and restricts environment discovery to that location.
+If VS Code retains stale state, select `~/.venvs/oncoextractai-qa-py313/bin/python`
+using **Python: Select Interpreter**, then reload the project window.
 
 Authentication is intentionally disabled for the current local research prototype.
 Run it only on a trusted machine or protected network; do not expose the Streamlit
@@ -38,7 +48,7 @@ explicitly labeled unverified in the interface and exports.
 2. For PDFs, verify every page in the split OCR & text review. Native PDF text is preferred;
    poor pages fall back to local Tesseract OCR. Abstraction remains locked until every page is accepted.
 3. Work through the filterable review queue by status, priority, method, and session-only assignment.
-4. Run baseline, evidence-first, or ML extraction on the accepted authoritative text.
+4. Select logistic regression, Linear SVM, or XGBoost and run extraction on the accepted authoritative text. Use Comparison to run all three models.
 5. Review exception fields first in the split-screen report and decision workspace.
 6. Accept, correct, reject, or flag each field; drafts autosave within the current session.
 7. Complete the review, then export the full session or one reviewed case as JSON or CSV.
@@ -62,12 +72,12 @@ action at each stage. In Human Review, keyboard shortcuts support `A` accept, `C
 correct, `F` flag, `J`/`K` next or previous field, `E` evidence focus, and
 `Cmd/Ctrl + Enter` complete review. Letter shortcuts are suppressed while typing.
 
-Synthetic evaluation is kept under the separate **Research tools** sidebar section so
-it does not compete with daily review. Because authentication is disabled, that section
-is only organizational in the local prototype; enforce authenticated role-based access
-before deployment.
+Synthetic evaluation and **Model details — demo/unvalidated** are kept under the separate
+**Research tools** sidebar section so they do not compete with daily review. Because
+authentication is disabled, that section is only organizational in the local prototype;
+enforce authenticated role-based access before deployment.
 
-The evidence-first path is designed to abstain or request manual review when the report cannot support a reliable value. A human reviewer remains responsible for every accepted abstraction.
+The three models are currently trained only on the eight bundled synthetic reports. They are demo/unvalidated supervised classifiers, not clinically validated models. Deterministic evidence validation and QA checks are designed to abstain or request manual review when the report cannot support a reliable value. A human reviewer remains responsible for every accepted abstraction.
 
 ## Clinical and evidence guardrails
 
@@ -105,7 +115,7 @@ python scripts/validate_demo_data.py
 
 ## Evaluation
 
-The dashboard compares the two extraction methods against the synthetic reference annotations. Results from eight handcrafted reports (32 fields) are useful for regression testing and workflow demonstration only. They are not estimates of clinical accuracy, should not be generalized beyond these fixtures, and should always display the label **Illustrative synthetic results** with their denominators.
+The dashboard compares logistic regression, Linear SVM, and XGBoost against the same synthetic reference annotations. These eight handcrafted reports (32 fields) are also used for model training, so the displayed scores are in-sample checks useful for regression testing and workflow demonstration only. They are not held-out validation results. They are not estimates of clinical accuracy, should not be generalized beyond these fixtures, and should always display the label **Illustrative synthetic results** with their denominators.
 
 The same page reports session-based reviewer-efficiency measures after reviews are
 completed: median review time per report, field acceptance and correction rates,
@@ -135,8 +145,8 @@ src/pdf_processor.py           PDF validation, native extraction, page rendering
 src/ocr_service.py             Local-only Tesseract OCR adapter
 src/text_normalizer.py         Conservative text cleanup and transformation provenance
 src/workflow.py                Extraction, evidence validation, and QA orchestration
-src/extractor.py               Baseline and evidence-first extraction
-src/ml_model.py                Local TF-IDF + logistic regression extractor
+src/extractor.py               Shared literal-evidence and documentation support helpers
+src/ml_model.py                TF-IDF + logistic regression, Linear SVM, and XGBoost models
 src/evidence_validator.py      Exact substring and character-offset checks
 src/qa_detector.py             Documentation issue detection and review priority
 src/evaluation.py              Synthetic reference-set evaluation
@@ -148,30 +158,44 @@ data/synthetic_reports.json    Synthetic demonstration reports
 data/sample_gold_annotations.csv
 models/                        Local trained joblib artifacts (retrainable)
 scripts/validate_demo_data.py  Fixture and annotation integrity check
-scripts/train_ml_model.py      Train/save the local ML extractor
+scripts/train_ml_model.py      Train/save all three local ML models
 tests/                         Unit tests
 outputs/                       Local generated artifacts; ignored by version control
 ```
 
 UI, extraction logic, evidence validation, QA detection, review state, evaluation, and export are separated by module. Structured extraction output is validated before display; deterministic evidence validation is an additional gate rather than a substitute for human review.
 
-### Local ML extractor
+### Three supervised models — demo/unvalidated
 
-The ML path in [`src/ml_model.py`](src/ml_model.py) is a local hybrid model, not a remote LLM:
+The three model paths in [`src/ml_model.py`](src/ml_model.py) are local supervised classifiers trained on the eight bundled synthetic reports:
 
-1. Evidence-aware candidate detection identifies explicit values, including values absent from the training labels.
-2. Character n-gram TF-IDF + logistic regression supplies contextual predictions and confidence provenance.
-3. Candidates are accepted only when an exact report substring can be anchored.
-4. Evidence validation and QA detection still run after ML extraction.
-5. Clinical guardrails still refuse invented pT/pN categories and unanchored values.
+| Method ID | Model | Artifact |
+| --- | --- | --- |
+| `ml` | TF-IDF + logistic regression | `models/pathology_ml_extractor.joblib` |
+| `svm` | TF-IDF + Linear SVM | `models/pathology_svm_extractor.joblib` |
+| `xgboost` | TF-IDF + XGBoost | `models/pathology_xgboost_extractor.joblib` |
 
-Train or refresh the model from the bundled synthetic gold set:
+Each model learns a separate classifier for each of the four fields from report text and gold annotations. Character n-gram TF-IDF supplies the input features. The `ml` identifier remains assigned to logistic regression for audit compatibility.
+
+1. The selected classifier predicts a known field value or documentation-state label.
+2. Literal-evidence helpers locate support for that prediction in the original report. They do not supply an alternative answer when a classifier prediction fails.
+3. Unanchored predictions are withheld. Previously unseen measurements and labels may require manual review because these are closed-set classifiers, not sequence-labeling extractors.
+4. Exact-evidence validation and documentation QA run for every model. They retain source offsets, flag conflicts or uncertainty, and refuse invented pT/pN categories.
+5. Linear SVM decision margins are not calibrated probabilities. Model scores must not be interpreted as validated clinical confidence.
+
+Train or refresh all three models from the bundled synthetic gold set:
 
 ```bash
 python scripts/train_ml_model.py
 ```
 
-The first ML extraction also auto-trains and saves `models/pathology_ml_extractor.joblib` if the file is missing. This model is a research demonstration trained on eight synthetic reports; it is not a clinical system.
+To train one model, use `--method ml`, `--method svm`, or `--method xgboost`. A custom artifact destination requires a single selected model, for example:
+
+```bash
+python scripts/train_ml_model.py --method svm --output models/custom_svm.joblib
+```
+
+Application use never trains models automatically. Missing, incompatible, or outdated artifacts fail safely and direct the developer to retrain. The bundled evaluation uses the training fixtures and must remain labeled **Illustrative synthetic results**; it provides no estimate of generalization or clinical performance.
 
 ## Verification
 
@@ -183,7 +207,7 @@ python -m pytest -q
 python -m compileall -q app.py src scripts tests
 ```
 
-Then start Streamlit and manually verify report entry, both extraction methods, evidence navigation, documentation issues, review actions, audit history, and JSON/CSV downloads at desktop and mobile widths. Do not report a command or visual check as passing unless it was actually run.
+Then start Streamlit and manually verify report entry, each of the three models, the three-model comparison, evidence navigation, documentation issues, review actions, audit history, and JSON/CSV downloads at desktop and mobile widths. Confirm the model details page labels every model as demo/unvalidated while it is trained only on synthetic examples. Do not report a command or visual check as passing unless it was actually run.
 
 ## Privacy and scope
 
@@ -197,7 +221,10 @@ The legacy `scripts/prepare_tcga_lung_reports.py` entry point now fails closed a
 
 ## Limitations and next milestone
 
-- Rule/regex extraction is intentionally narrow and remains sensitive to wording and section structure.
+- All three supervised models are trained on only eight synthetic reports and have no clinical validation.
+- Closed-set classifiers cannot reliably return values absent from their training labels; evidence checks withhold unanchored guesses and manual correction remains necessary.
+- Shared evidence-support checks remain sensitive to wording and section structure.
+- Synthetic evaluation reuses training reports and must not be interpreted as independent model validation.
 - The eight-report synthetic set has no independent annotator, adjudication, inter-rater reliability, or external validation.
 - Review state and exports are prototype-grade and require further security and provenance work before use with approved non-synthetic text.
 - No clinical performance, efficiency benefit, or safety claim has been established.

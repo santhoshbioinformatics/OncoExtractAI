@@ -52,6 +52,9 @@ CORE_VARIABLES: tuple[CoreVariableName, ...] = (
 
 CancerType = Literal["LUAD", "LUSC"]
 ReviewPriority = Literal["low", "medium", "high", "critical"]
+ModelMethod = Literal["ml", "svm", "xgboost"]
+# Historical IDs remain readable in saved reviews/exports, but cannot be run.
+RecordedMethod = Literal["ml", "svm", "xgboost", "baseline", "evidence_first"]
 
 # Lung TNM categories supported by this prototype. Subcategories that do not
 # exist for lung cancer are deliberately excluded rather than accepted by a
@@ -670,7 +673,7 @@ class ExtractionResult(StrictModel):
 
     report_id: str = Field(..., min_length=1)
     cancer_type: CancerType | None = None
-    method: Literal["baseline", "evidence_first", "ml"]
+    method: RecordedMethod
     model_version: str = Field(default="unversioned", min_length=1)
     source_report_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     document_provenance: DocumentProvenance | None = None
@@ -840,7 +843,7 @@ class VariableMetrics(StrictModel):
 
 
 class OverallMetrics(StrictModel):
-    method: Literal["baseline", "evidence_first", "ml"]
+    method: RecordedMethod
     report_count: int = Field(0, ge=0)
     fields_evaluated: int = Field(0, ge=0)
     returned_value_count: int = Field(0, ge=0)
@@ -875,9 +878,18 @@ class OverallMetrics(StrictModel):
 
 
 class ComparisonResult(StrictModel):
-    baseline_metrics: OverallMetrics
-    evidence_first_metrics: OverallMetrics
-    unsupported_rate_reduction: float | None = None
-    precision_improvement: float | None = None
-    recall_change: float | None = None
-    coverage_change: float = 0.0
+    model_metrics: dict[ModelMethod, OverallMetrics]
+
+    @model_validator(mode="after")
+    def complete_model_comparison(self) -> "ComparisonResult":
+        if set(self.model_metrics) != {"ml", "svm", "xgboost"}:
+            raise ValueError("Comparison requires logistic regression, Linear SVM, and XGBoost.")
+        if any(method != metrics.method for method, metrics in self.model_metrics.items()):
+            raise ValueError("Comparison model keys must match their metrics' methods.")
+        cohorts = {
+            (metrics.report_count, metrics.fields_evaluated)
+            for metrics in self.model_metrics.values()
+        }
+        if len(cohorts) != 1:
+            raise ValueError("Comparison metrics must describe the same report and field counts.")
+        return self

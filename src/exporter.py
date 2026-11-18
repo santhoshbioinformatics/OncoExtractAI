@@ -223,7 +223,7 @@ def evaluation_comparison_csv(comparison: ComparisonResult) -> str:
         "definition",
     ]
     rows: list[dict[str, Any]] = []
-    for metrics in (comparison.baseline_metrics, comparison.evidence_first_metrics):
+    for metrics in comparison.model_metrics.values():
         true_positives = sum(item.true_positives for item in metrics.variable_metrics)
         false_positives = sum(item.false_positives for item in metrics.variable_metrics)
         false_negatives = sum(item.false_negatives for item in metrics.variable_metrics)

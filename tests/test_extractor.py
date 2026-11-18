@@ -1,330 +1,151 @@
-"""Clinical-rule regression tests for deterministic extraction."""
+"""Shared evidence checks; standalone rule-based extraction is retired."""
 
 import unittest
 
-from src.extractor import baseline_extract, evidence_first_extract
-from src.schemas import CORE_VARIABLES, DocumentationStatus, QAIssueType
-from src.workflow import ExtractionPipelineError, run_both_pipelines
+import src.extractor as evidence_helpers
+from src.extractor import (
+    PATTERNS,
+    _documented_no_value,
+    _find_all_matches,
+    _has_uncertainty,
+    _issue_priority,
+    _make_evidence,
+    _negation_evidence,
+    _normalize_value,
+    _resolve_current_matches,
+)
+from src.schemas import DocumentationStatus, QAIssue, QAIssueType
 
 
-def variable(result, name):
-    return next(item for item in result.variables if item.variable_name == name)
+class TestEvidenceSupport(unittest.TestCase):
+    def test_standalone_rule_models_are_removed(self):
+        for name in ("baseline_extract", "evidence_first_extract", "_extract"):
+            self.assertFalse(hasattr(evidence_helpers, name))
 
+    def test_evidence_is_an_exact_end_exclusive_slice(self):
+        report = "Tumor size: 3.2 cm."
+        start = report.index("3.2")
+        span = _make_evidence(report, start, start + len("3.2 cm"))
+        self.assertEqual(span.text, "3.2 cm")
+        self.assertEqual(report[span.start_offset:span.end_offset], span.text)
+        for offsets in ((-1, 5), (5, 5), (6, 2), (0, len(report) + 1)):
+            self.assertIsNone(_make_evidence(report, *offsets))
 
-def assert_exact_evidence(testcase, result, report):
-    for item in result.variables:
-        for span in item.evidence or []:
-            testcase.assertEqual(
-                report[span.start_offset:span.end_offset],
-                span.text,
-            )
+    def test_negative_node_counts_do_not_supply_a_pn_category(self):
+        report = "Eight nodes are negative for metastasis (0/8)."
+        self.assertEqual(_find_all_matches(report, PATTERNS["pathological_n_category"]), [])
 
+    def test_tumor_size_does_not_supply_a_pt_category(self):
+        report = "Invasive adenocarcinoma. Tumor size: 2.0 cm."
+        self.assertEqual(_find_all_matches(report, PATTERNS["pathological_t_category"]), [])
 
-class TestSafeExtraction(unittest.TestCase):
-    def setUp(self):
-        self.clean_report = (
-            "FINAL DIAGNOSIS:\n"
-            "- Invasive adenocarcinoma.\n"
-            "- Tumor size: 3.2 cm in greatest dimension.\n"
-            "- Pathological T category: pT2a.\n"
-            "- Eight lymph nodes are negative for metastasis (0/8).\n"
-            "- Pathological N category: pN0."
-        )
-
-    def test_clean_report_has_four_supported_exact_results(self):
-        result = evidence_first_extract(self.clean_report, "TEST-001")
-
-        self.assertEqual(len(result.variables), len(CORE_VARIABLES))
-        self.assertTrue(
-            all(
-                item.documentation_status == DocumentationStatus.SUPPORTED
-                for item in result.variables
-            )
-        )
-        self.assertFalse(result.manual_review_required)
-        self.assertEqual(result.review_priority, "low")
-        self.assertTrue(result.review_priority_reason)
-        assert_exact_evidence(self, result, self.clean_report)
-
-    def test_baseline_never_infers_pn_from_negative_node_count(self):
-        report = (
-            "FINAL DIAGNOSIS:\n"
-            "Invasive adenocarcinoma. Tumor size: 2.0 cm. "
-            "Pathological T category: pT1b. "
-            "Zero of eight lymph nodes show metastasis (0/8)."
-        )
-
-        result = baseline_extract(report, "TEST-002")
-        pn = variable(result, "pathological_n_category")
-
-        self.assertIsNone(pn.extracted_value)
-        self.assertEqual(pn.documentation_status, DocumentationStatus.NOT_DOCUMENTED)
-
-    def test_neither_method_infers_pt_from_measurement(self):
-        report = (
-            "FINAL DIAGNOSIS:\nInvasive adenocarcinoma. "
-            "Tumor size: 2.0 cm. Pathological N category: pN0."
-        )
-
-        for extractor in (baseline_extract, evidence_first_extract):
-            with self.subTest(extractor=extractor.__name__):
-                pt = variable(extractor(report, "TEST-003"), "pathological_t_category")
-                self.assertIsNone(pt.extracted_value)
-                self.assertEqual(pt.documentation_status, DocumentationStatus.NOT_DOCUMENTED)
-
-    def test_pn0_pnx_no_nodes_and_not_documented_are_distinct(self):
-        cases = {
-            "pn0": (
-                "Pathological N category: pN0.",
-                "pN0",
-                DocumentationStatus.SUPPORTED,
-            ),
-            "pnx": (
-                "Pathological N category: pNX.",
-                "pNX",
-                DocumentationStatus.CANNOT_BE_ASSIGNED,
-            ),
-            "no_nodes": (
-                "No regional lymph nodes were submitted for evaluation.",
-                None,
-                DocumentationStatus.CANNOT_BE_ASSIGNED,
-            ),
-            "not_documented": (
-                "Pathological N category: not documented.",
-                None,
-                DocumentationStatus.NOT_DOCUMENTED,
-            ),
-        }
-
-        observed = set()
-        for label, (report, expected_value, expected_status) in cases.items():
-            with self.subTest(case=label):
-                result = evidence_first_extract(report, label)
-                pn = variable(result, "pathological_n_category")
-                self.assertEqual(pn.extracted_value, expected_value)
-                self.assertEqual(pn.documentation_status, expected_status)
-                if label in {"pnx", "no_nodes", "not_documented"}:
-                    self.assertTrue(pn.evidence)
-                assert_exact_evidence(self, result, report)
-                observed.add((pn.extracted_value, pn.documentation_status))
-        self.assertEqual(len(observed), 4)
-
-    def test_unresolved_conflicts_abstain_with_alternative_evidence(self):
-        report = (
-            "FINAL DIAGNOSIS:\n"
-            "Invasive squamous cell carcinoma. "
-            "The gross section records 3.8 cm and the microscopic section records 4.2 cm. "
-            "One section records pT2a and another records pT2b. "
-            "One section records pN0 and another records pN1."
-        )
-
-        result = evidence_first_extract(report, "TEST-004")
-        for name in (
-            "tumor_size",
-            "pathological_t_category",
-            "pathological_n_category",
+    def test_invalid_stage_subcategories_do_not_match_valid_prefixes(self):
+        for field, text in (
+            ("pathological_t_category", "pT2c pT3a pT5 pT1abc"),
+            ("pathological_n_category", "pN0a pN1b pN4 pN12"),
         ):
-            with self.subTest(variable=name):
-                item = variable(result, name)
-                self.assertIsNone(item.extracted_value)
-                self.assertEqual(item.documentation_status, DocumentationStatus.CONFLICTING)
-                self.assertGreaterEqual(len(item.evidence or []), 2)
-                self.assertEqual(len(item.alternatives), len(item.evidence or []))
-                self.assertEqual(len({value.casefold() for value in item.alternatives}), 2)
-                for alternative, evidence_span in zip(item.alternatives, item.evidence or []):
-                    self.assertIn(alternative.casefold(), evidence_span.text.casefold())
-        self.assertTrue(result.manual_review_required)
-        self.assertEqual(result.review_priority, "high")
-        assert_exact_evidence(self, result, report)
+            self.assertEqual(_find_all_matches(text, PATTERNS[field]), [])
 
-    def test_explicit_revision_selects_current_value_but_baseline_abstains(self):
+    def test_pn0_and_pnx_remain_distinct_explicit_values(self):
+        for value in ("pN0", "pNX"):
+            matches = _find_all_matches(f"Pathological N category: {value}.", PATTERNS["pathological_n_category"])
+            self.assertEqual({_normalize_value("pathological_n_category", match[1]) for match in matches}, {value})
+
+    def test_no_nodes_and_explicitly_not_documented_are_distinct(self):
+        cases = (
+            ("No regional lymph nodes were submitted for evaluation.", DocumentationStatus.CANNOT_BE_ASSIGNED),
+            ("Pathological N category: not documented.", DocumentationStatus.NOT_DOCUMENTED),
+        )
+        for report, expected in cases:
+            status, evidence, _ = _documented_no_value("pathological_n_category", report)
+            self.assertEqual(status, expected)
+            self.assertIsNotNone(evidence)
+            self.assertEqual(report[evidence.start_offset:evidence.end_offset], evidence.text)
+
+    def test_missing_evidence_does_not_manufacture_a_span(self):
+        status, evidence, _ = _documented_no_value("pathological_n_category", "No staging information here.")
+        self.assertEqual(status, DocumentationStatus.NOT_DOCUMENTED)
+        self.assertIsNone(evidence)
+
+    def test_explicit_unassignable_pt_and_negated_measurement_have_evidence(self):
+        cases = (
+            ("pathological_t_category", "Pathological T category cannot be assigned because no invasive tumor is identified.", DocumentationStatus.CANNOT_BE_ASSIGNED),
+            ("tumor_size", "No invasive tumor is identified for measurement.", DocumentationStatus.NEGATED),
+        )
+        for field, report, expected in cases:
+            status, evidence, _ = _documented_no_value(field, report)
+            self.assertEqual(status, expected)
+            self.assertIsNotNone(evidence)
+            self.assertEqual(report[evidence.start_offset:evidence.end_offset], evidence.text)
+
+    def test_revised_final_mentions_supersede_preliminary_matches(self):
         report = (
-            "PRELIMINARY DIAGNOSIS:\n"
-            "- Invasive adenocarcinoma.\n"
-            "- Tumor size: 2.8 cm.\n"
-            "- Pathological T category: pT1c.\n"
-            "- Pathological N category: pN0.\n\n"
-            "ADDENDUM:\n"
-            "This addendum explicitly supersedes the preliminary tumor size and pT.\n\n"
-            "REVISED FINAL DIAGNOSIS:\n"
-            "- Invasive adenocarcinoma.\n"
-            "- Tumor size: 4.1 cm.\n"
-            "- Pathological T category: pT2b (amended from pT1c).\n"
-            "- Pathological N category: pN0."
+            "PRELIMINARY DIAGNOSIS:\nTumor size: 2.8 cm. Pathological T category: pT1c.\n"
+            "REVISED FINAL DIAGNOSIS:\nTumor size: 4.1 cm. Pathological T category: pT2b."
         )
+        for field, current_value, old_value in (
+            ("tumor_size", "4.1 cm", "2.8 cm"),
+            ("pathological_t_category", "pT2b", "pT1c"),
+        ):
+            current, superseded = _resolve_current_matches(report, _find_all_matches(report, PATTERNS[field]))
+            self.assertEqual({_normalize_value(field, match[1]) for match in current}, {current_value})
+            self.assertEqual({_normalize_value(field, match[1]) for match in superseded}, {old_value})
 
-        baseline = baseline_extract(report, "TEST-005")
-        evidence_first = evidence_first_extract(report, "TEST-005")
-
-        self.assertIsNone(variable(baseline, "tumor_size").extracted_value)
-        self.assertIsNone(variable(baseline, "pathological_t_category").extracted_value)
-        self.assertEqual(variable(evidence_first, "tumor_size").extracted_value, "4.1 cm")
-        self.assertEqual(
-            variable(evidence_first, "pathological_t_category").extracted_value,
-            "pT2b",
-        )
-        self.assertNotEqual(
-            variable(evidence_first, "pathological_t_category").extracted_value,
-            "pT1c",
-        )
-        self.assertTrue(
-            any(
-                issue.issue_type == QAIssueType.SUPERSEDED
-                for issue in evidence_first.qa_issues
-            )
-        )
-        assert_exact_evidence(self, evidence_first, report)
+    def test_inline_amended_from_mention_is_historical(self):
+        report = "Pathological T category: pT2b (amended from pT1c)."
+        current, superseded = _resolve_current_matches(report, _find_all_matches(report, PATTERNS["pathological_t_category"]))
+        self.assertEqual({match[1] for match in current}, {"pT2b"})
+        self.assertEqual({match[1] for match in superseded}, {"pT1c"})
 
     def test_unrelated_addendum_does_not_supersede_values(self):
-        report = (
-            "FINAL DIAGNOSIS:\n"
-            "Invasive adenocarcinoma. Tumor size: 2.1 cm. "
-            "Pathological T category: pT1c. Pathological N category: pN0.\n\n"
-            "ADDENDUM:\nA stain confirms the histologic diagnosis."
-        )
+        report = "FINAL DIAGNOSIS:\nTumor size: 2.1 cm.\nADDENDUM:\nA stain confirms the diagnosis."
+        current, superseded = _resolve_current_matches(report, _find_all_matches(report, PATTERNS["tumor_size"]))
+        self.assertEqual({_normalize_value("tumor_size", match[1]) for match in current}, {"2.1 cm"})
+        self.assertEqual(superseded, [])
 
-        result = evidence_first_extract(report, "TEST-006")
-
-        self.assertEqual(variable(result, "pathological_t_category").extracted_value, "pT1c")
-        self.assertFalse(
-            any(issue.issue_type == QAIssueType.SUPERSEDED for issue in result.qa_issues)
-        )
-
-    def test_uncertainty_retains_candidate_and_requires_review(self):
-        report = (
-            "FINAL DIAGNOSIS:\n"
-            "Invasive adenocarcinoma is favored, but classification remains uncertain.\n"
-            "Tumor size: approximately 1.8 cm.\n"
-            "Pathological T category: pT1b (provisional).\n"
-            "Pathological N category: pN0."
-        )
-
-        result = evidence_first_extract(report, "TEST-007")
-
-        for name in ("histologic_diagnosis", "tumor_size", "pathological_t_category"):
-            item = variable(result, name)
-            self.assertIsNotNone(item.extracted_value)
-            self.assertEqual(item.documentation_status, DocumentationStatus.UNCERTAIN)
-        self.assertTrue(result.manual_review_required)
-        self.assertEqual(result.review_priority, "medium")
-
-    def test_explicit_negation_and_unassignable_pt_are_anchored(self):
-        report = (
-            "FINAL DIAGNOSIS:\n"
-            "No evidence of invasive squamous cell carcinoma is identified.\n"
-            "No invasive tumor is identified for measurement.\n"
-            "Pathological T category cannot be assigned because no invasive tumor is identified.\n"
-            "Pathological N category: not documented."
-        )
-
-        result = evidence_first_extract(report, "TEST-008")
-
-        self.assertEqual(
-            variable(result, "histologic_diagnosis").documentation_status,
-            DocumentationStatus.NEGATED,
-        )
-        self.assertEqual(
-            variable(result, "tumor_size").documentation_status,
-            DocumentationStatus.NEGATED,
-        )
-        self.assertEqual(
-            variable(result, "pathological_t_category").documentation_status,
-            DocumentationStatus.CANNOT_BE_ASSIGNED,
-        )
-        self.assertEqual(
-            variable(result, "pathological_n_category").documentation_status,
-            DocumentationStatus.NOT_DOCUMENTED,
-        )
-        self.assertTrue(all(item.extracted_value is None for item in result.variables))
-        assert_exact_evidence(self, result, report)
-
-    def test_missing_histology_is_not_a_low_priority_clean_case(self):
-        report = (
-            "Tumor size: 2.0 cm. Pathological T category: pT1b. "
-            "Pathological N category: pN0."
-        )
-        result = evidence_first_extract(report, "TEST-009")
-        self.assertTrue(result.manual_review_required)
-        self.assertEqual(result.review_priority, "high")
-
-    def test_tumor_measurement_conflict_keeps_qualified_evidence(self):
+    def test_unresolved_alternative_measurements_remain_available_for_validation(self):
         report = "Tumor measures 3.2 cm. Tumor measures 4.0 cm."
+        current, superseded = _resolve_current_matches(report, _find_all_matches(report, PATTERNS["tumor_size"]))
+        self.assertEqual({_normalize_value("tumor_size", match[1]) for match in current}, {"3.2 cm", "4.0 cm"})
+        self.assertEqual(superseded, [])
+        for _, _, start, end in current:
+            self.assertIn(report[start:end], ("Tumor measures 3.2 cm", "Tumor measures 4.0 cm"))
 
-        item = variable(evidence_first_extract(report, "TEST-MEASURE-CONFLICT"), "tumor_size")
+    def test_margin_measurement_cannot_support_tumor_size(self):
+        report = "Closest surgical margin measures 0.2 cm."
+        self.assertEqual(_find_all_matches(report, PATTERNS["tumor_size"]), [])
 
-        self.assertEqual(item.documentation_status, DocumentationStatus.CONFLICTING)
-        self.assertEqual(item.alternatives, ["3.2 cm", "4.0 cm"])
-        self.assertEqual(
-            [span.text for span in item.evidence or []],
-            ["Tumor measures 3.2 cm", "Tumor measures 4.0 cm"],
+    def test_synoptic_wording_can_anchor_a_classifier_predicted_value(self):
+        reports = (
+            ("histologic_diagnosis", "Histologic type: Squamous cell carcinoma, keratinizing", "Squamous cell carcinoma, keratinizing"),
+            ("histologic_diagnosis", "Histologic type: BASALOID SQUAMOUS CELL CARCINOMA", "Basaloid squamous cell carcinoma"),
+            ("tumor_size", "Tumor size\nGreatest dimension of tumor: 4.6 cm", "4.6 cm"),
+            ("tumor_size", "Tumor Size:\nGreatest diameter:\n3.3cm", "3.3 cm"),
         )
+        for field, report, expected in reports:
+            normalized = {_normalize_value(field, match[1]) for match in _find_all_matches(report, PATTERNS[field])}
+            self.assertIn(expected, normalized)
 
-    def test_margin_measurement_is_not_extracted_as_tumor_size(self):
-        report = "FINAL DIAGNOSIS:\nClosest surgical margin measures 0.2 cm."
+    def test_negation_span_contains_actual_denial(self):
+        report = "No evidence of invasive squamous cell carcinoma is identified."
+        value = "invasive squamous cell carcinoma"
+        start = report.index(value)
+        span = _negation_evidence("histologic_diagnosis", value, report, start, start + len(value))
+        self.assertIsNotNone(span)
+        self.assertTrue(span.text.startswith("No evidence of"))
+        self.assertEqual(report[span.start_offset:span.end_offset], span.text)
 
-        item = variable(evidence_first_extract(report, "TEST-MARGIN"), "tumor_size")
+    def test_uncertainty_requires_explicit_qualifier(self):
+        for context in ("Tumor size: approximately 1.8 cm.", "pT1b (provisional)", "Classification remains uncertain."):
+            self.assertTrue(_has_uncertainty(context))
+        self.assertFalse(_has_uncertainty("Tumor size: 1.8 cm. Pathological T category: pT1b."))
 
-        self.assertIsNone(item.extracted_value)
-        self.assertEqual(item.documentation_status, DocumentationStatus.NOT_DOCUMENTED)
-
-    def test_tcga_cap_synoptic_wording_is_extracted(self):
-        report = (
-            "FINAL DIAGNOSIS\n"
-            "Histologic type: Squamous cell carcinoma, keratinizing\n"
-            "Tumor size\nGreatest dimension of tumor: 4.6 cm\n"
-            "Primary tumor (pT): pT2b\n"
-            "Regional lymph nodes (pN): pN1\n"
-        )
-
-        result = evidence_first_extract(report, "TCGA-CAP-001")
-
-        self.assertEqual(
-            variable(result, "histologic_diagnosis").extracted_value,
-            "Squamous cell carcinoma, keratinizing",
-        )
-        self.assertEqual(variable(result, "tumor_size").extracted_value, "4.6 cm")
-        self.assertEqual(variable(result, "pathological_t_category").extracted_value, "pT2b")
-        self.assertEqual(variable(result, "pathological_n_category").extracted_value, "pN1")
-        assert_exact_evidence(self, result, report)
-
-    def test_tcga_basaloid_subtype_and_greatest_diameter_are_preserved(self):
-        report = (
-            "SYNOPTIC REPORT - LUNG\n"
-            "Histologic type: BASALOID SQUAMOUS CELL CARCINOMA\n"
-            "Tumor Size:\nGreatest diameter:\n3.3cm\n"
-        )
-
-        result = evidence_first_extract(report, "TCGA-CAP-002")
-
-        self.assertEqual(
-            variable(result, "histologic_diagnosis").extracted_value,
-            "Basaloid squamous cell carcinoma",
-        )
-        self.assertEqual(variable(result, "tumor_size").extracted_value, "3.3 cm")
-        assert_exact_evidence(self, result, report)
-
-    def test_both_workflow_pipelines_preserve_valid_cancer_type(self):
-        results = run_both_pipelines(
-            {
-                "report_id": "TEST-010",
-                "text": self.clean_report,
-                "cancer_type": "LUAD",
-            }
-        )
-        self.assertEqual(results["baseline"].cancer_type, "LUAD")
-        self.assertEqual(results["evidence_first"].cancer_type, "LUAD")
-        self.assertEqual(results["ml"].cancer_type, "LUAD")
-        self.assertEqual(results["ml"].method, "ml")
-
-    def test_workflow_rejects_invalid_cancer_type(self):
-        with self.assertRaises(ExtractionPipelineError):
-            run_both_pipelines(
-                {
-                    "report_id": "TEST-INVALID-CANCER",
-                    "text": self.clean_report,
-                    "cancer_type": "NOT-A-CANCER",
-                }
-            )
+    def test_priority_tracks_conflicting_and_missing_high_impact_fields(self):
+        for issue_type, severity in ((QAIssueType.CONFLICTING, "high"), (QAIssueType.MISSING, "high")):
+            issue = QAIssue(issue_type=issue_type, variable_name="histologic_diagnosis", description="Review required.", severity=severity)
+            priority, reason = _issue_priority([issue])
+            self.assertEqual(priority, "high")
+            self.assertIn("histologic_diagnosis", reason)
 
 
 if __name__ == "__main__":

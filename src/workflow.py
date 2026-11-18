@@ -4,19 +4,18 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any, Literal, Mapping
+from typing import Any, Mapping
 
 from pydantic import ValidationError
 
 from .evidence_validator import EvidenceValidator
-from .extractor import baseline_extract, evidence_first_extract
-from .ml_model import DEFAULT_MODEL_PATH, MLModelError, ml_extract
+from .ml_model import MODEL_METHODS, MLModelError, ml_extract, model_path_for_method
 from .qa_detector import QADetector
 from .pdf_processor import page_for_offset
-from .schemas import CORE_VARIABLES, ExtractionResult, ProcessedDocument
+from .schemas import CORE_VARIABLES, ExtractionResult, ModelMethod, ProcessedDocument
 
 
-ExtractionMethod = Literal["baseline", "evidence_first", "ml"]
+ExtractionMethod = ModelMethod
 
 
 class ExtractionPipelineError(RuntimeError):
@@ -26,15 +25,13 @@ class ExtractionPipelineError(RuntimeError):
 def _artifact_version(method: ExtractionMethod) -> str:
     """Return a reproducible implementation/artifact identifier."""
 
-    artifact = (
-        DEFAULT_MODEL_PATH
-        if method == "ml" and DEFAULT_MODEL_PATH.exists()
-        else Path(__file__).with_name("ml_model.py")
-        if method == "ml"
-        else Path(__file__).with_name("extractor.py")
-    )
-    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()[:16]
-    family = "tfidf-logreg" if method == "ml" else f"{method}-rules"
+    artifact = model_path_for_method(method)
+    # Include both the learned artifact and shared post-processing implementation.
+    hasher = hashlib.sha256(artifact.read_bytes())
+    for filename in ("ml_model.py", "extractor.py", "evidence_validator.py", "qa_detector.py", "schemas.py"):
+        hasher.update(Path(__file__).with_name(filename).read_bytes())
+    digest = hasher.hexdigest()[:16]
+    family = {"ml": "tfidf-logreg", "svm": "tfidf-svm", "xgboost": "tfidf-xgboost"}[method]
     return f"{family}-sha256:{digest}"
 
 
@@ -76,23 +73,13 @@ def run_extraction_pipeline(
         raise ExtractionPipelineError("Load non-empty report text before running extraction.")
 
     try:
-        if method == "baseline":
-            result = baseline_extract(report_text, report_id)
-            result = EvidenceValidator().validate_and_flag(result, report_text)
-        elif method == "evidence_first":
-            result = evidence_first_extract(report_text, report_id)
-            result = EvidenceValidator().validate_and_flag(result, report_text)
-            document_data = report.get("processed_document")
-            document = ProcessedDocument.model_validate(document_data) if document_data else None
-            result = QADetector().run_full_qa(report_text, result, document)
-        elif method == "ml":
-            result = ml_extract(report_text, report_id)
-            result = EvidenceValidator().validate_and_flag(result, report_text)
-            document_data = report.get("processed_document")
-            document = ProcessedDocument.model_validate(document_data) if document_data else None
-            result = QADetector().run_full_qa(report_text, result, document)
-        else:
+        if method not in MODEL_METHODS:
             raise ExtractionPipelineError(f"Unsupported extraction method: {method}.")
+        result = ml_extract(report_text, report_id, method=method)
+        result = EvidenceValidator().validate_and_flag(result, report_text)
+        document_data = report.get("processed_document")
+        document = ProcessedDocument.model_validate(document_data) if document_data else None
+        result = QADetector().run_full_qa(report_text, result, document)
 
         cancer_type = report.get("cancer_type")
         result.cancer_type = str(cancer_type) if cancer_type else None
@@ -125,9 +112,10 @@ def run_extraction_pipeline(
         ) from error
 
 
-def run_both_pipelines(report: Mapping[str, Any]) -> dict[str, ExtractionResult]:
+def run_all_pipelines(report: Mapping[str, Any]) -> dict[str, ExtractionResult]:
+    """Run each of the three supervised models on the same report text."""
+
     return {
-        "baseline": run_extraction_pipeline(report, "baseline"),
-        "evidence_first": run_extraction_pipeline(report, "evidence_first"),
-        "ml": run_extraction_pipeline(report, "ml"),
+        method: run_extraction_pipeline(report, method)
+        for method in MODEL_METHODS
     }
