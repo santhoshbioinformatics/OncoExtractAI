@@ -1,10 +1,6 @@
 """Persistent human review, separate from machine-generated preparation files."""
 
 import copy
-import json
-import os
-import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
@@ -118,47 +114,16 @@ def save_review(
     *,
     baseline_path: Path | None = None,
 ) -> ReviewState:
-    """Check the current revision, then replace the writable review snapshot.
+    """Save to an explicit working path using the revision-safe review writer."""
+    from oncoextract.review.service import _save_to_path
 
-    The legacy snapshot supplies the initial revision if the overlay is absent.
-    """
-    if not reviewer.strip():
-        raise ValueError("Enter your reviewer name.")
     destination = Path(path).expanduser()
     if destination.is_symlink():
         raise ValueError("The writable review cannot be a symbolic link.")
-    path = get_settings().assert_unprotected(destination)
-    current_path = path if path.exists() else baseline_path
-    current = (
-        json.loads(current_path.read_text(encoding="utf-8"))
-        if current_path is not None and current_path.exists()
-        else {"revision": 0}
-    )
-    if current["revision"] != expected_revision:
-        raise ValueError("This report changed in another session. Reload before saving.")
-    result = copy.deepcopy(state)
-    result["revision"] = expected_revision + 1
-    result["history"].append(
-        {
-            "time": datetime.now(UTC).isoformat(),
-            "reviewer": reviewer.strip(),
-            "action": action,
-            "revision": result["revision"],
-        }
-    )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False
-        ) as f:
-            temporary = Path(f.name)
-            json.dump(result, f, indent=2)
-        os.replace(temporary, path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-    return result
+    target = get_settings().assert_unprotected(destination)
+    if baseline_path is not None:
+        baseline_path = baseline_path.expanduser().absolute()
+    return _save_to_path(target, baseline_path, state, expected_revision, reviewer, action)
 
 
 def update_page(
@@ -172,7 +137,10 @@ def update_page(
             annotation["status"] = "pending"
         result["status"] = "in_progress"
         result.pop("evidence", None)
-    result["pages"][index] = {"text": text, "verified": verified, "reviewer": reviewer}
+    page = result["pages"][index]
+    page["text"] = text
+    page["verified"] = verified
+    page["reviewer"] = reviewer
     if not verified:
         result["status"] = "in_progress"
         result.pop("evidence", None)

@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
-from typing import Any, cast
 
-import pymupdf
 import streamlit as st
 
 from oncoextract.config import get_settings
@@ -15,35 +12,42 @@ from oncoextract.review.dataset_review import (
     FIELDS,
     STATUSES,
     ReviewAnnotation,
-    ReviewDraft,
-    ReviewState,
-    new_review,
-    save_review,
-    update_page,
-    validate_completion,
+)
+from oncoextract.review.service import (
+    MachineDraft,
+    ReviewConflictError,
+    ReviewEdit,
+    ReviewError,
+    ReviewService,
 )
 
 
 @st.cache_data(max_entries=300)
-def read_draft(path: str, modified: int) -> dict[str, Any]:
+def read_draft(path: Path, modified: int, _service: ReviewService) -> MachineDraft:
     """Read a machine draft, invalidating the cache when its timestamp changes."""
-    return cast(dict[str, Any], json.loads(Path(path).read_text(encoding="utf-8")))
+    return _service.load_draft(path)
 
 
 @st.cache_data(max_entries=20)
-def page_image(path: str, modified: int, page: int) -> bytes:
-    """Render the selected PDF page and cache it by source timestamp."""
-    with pymupdf.open(path) as pdf:
-        return pdf[page].get_pixmap(dpi=140, alpha=False).tobytes("png")
+def page_image(source_sha256: str, page: int, _pdf: bytes) -> bytes:
+    """Cache a page image under the digest of its validated PDF."""
+    return ReviewService.render_page(_pdf, page)
 
 
-def _load_saved_reviews(legacy_dir: Path, review_dir: Path) -> dict[str, ReviewState]:
-    paths = {path.stem: path for path in legacy_dir.glob("*.json")}
-    paths.update({path.stem: path for path in review_dir.glob("*.json")})
-    return {
-        report_id: cast(ReviewState, json.loads(path.read_text(encoding="utf-8")))
-        for report_id, path in paths.items()
-    }
+def _editing_snapshot(service: ReviewService, draft: MachineDraft) -> ReviewEdit:
+    edit: ReviewEdit | None = st.session_state.get("active_review")
+    if edit is None or edit.state["report_id"] != draft["report_id"]:
+        edit = service.open_review(draft)
+        st.session_state["active_review"] = edit
+        st.session_state.pop("review_conflict", None)
+    if edit.state["source_sha256"] != draft["source_sha256"]:
+        raise ReviewError("The draft source changed. Reopen the report before continuing.")
+    return edit
+
+
+def _reset_edit() -> None:
+    st.session_state.pop("active_review", None)
+    st.session_state.pop("review_conflict", None)
 
 
 def main() -> None:
@@ -54,21 +58,17 @@ def main() -> None:
         "Verify page text, then annotate four fields. Saved reviews are separate from machine drafts."
     )
 
-    settings = get_settings()
-    draft_paths = {
-        path.parent.name: path for path in settings.draft_output_dir.glob("*/*/draft.json")
-    }
-    draft_paths.update(
-        {path.parent.name: path for path in settings.draft_dir.glob("*/*/draft.json")}
-    )
-    paths = sorted(draft_paths.values(), key=lambda path: path.parts[-3:])
-    if not paths:
-        st.error("No prepared reports found. Run scripts/prepare_review_dataset.py first.")
-        st.stop()
+    service = ReviewService(get_settings())
     try:
-        saved = _load_saved_reviews(settings.legacy_review_dir, settings.review_dir)
-    except (OSError, ValueError):
-        st.error("Saved reviews could not be loaded. Check the configured review directories.")
+        paths = service.draft_paths()
+        saved_status, unreadable = service.status_index()
+    except ReviewError as error:
+        st.error(str(error))
+        st.stop()
+    if unreadable:
+        st.warning(f"{unreadable} saved review(s) could not be loaded.")
+    if not paths:
+        st.error("No prepared reports found. Run `oncoextract draft` first.")
         st.stop()
     progress = st.empty()
     reviewer = st.sidebar.text_input("Reviewer name", key="reviewer")
@@ -79,17 +79,20 @@ def main() -> None:
     search = st.sidebar.text_input("Find report")
     choices: list[Path] = []
     completed_ids: set[str] = set()
+    active_edit: ReviewEdit | None = st.session_state.get("active_review")
     for path in paths:
         try:
-            candidate = read_draft(str(path), path.stat().st_mtime_ns)
-        except (OSError, ValueError):
-            st.error("A machine draft could not be loaded. Check the configured draft directory.")
+            candidate = read_draft(path, service.draft_version(path), service)
+        except ReviewError as error:
+            st.error(str(error))
             st.stop()
         report_id = candidate["report_id"]
-        prior_review = saved.get(report_id)
-        done = prior_review is not None and prior_review["status"] == "reviewed"
+        done = saved_status.get(report_id) == "reviewed"
         if done:
             completed_ids.add(report_id)
+        if active_edit is not None and active_edit.state["report_id"] == report_id:
+            # Keep the displayed form in its queue even when another session completes it.
+            done = active_edit.state["status"] == "reviewed"
         attention = candidate["draft_extraction_error"] or any(
             not page["text"] or "fallback" in page["method"] for page in candidate["pages"]
         )
@@ -128,31 +131,21 @@ def main() -> None:
     if selected is None:
         st.stop()
     try:
-        draft = read_draft(str(selected), selected.stat().st_mtime_ns)
-        rid: str = draft["report_id"]
-        target = settings.review_destination(rid)
-        pdf_path = settings.resolve_pdf(draft["source_pdf"])
-        pdf_bytes = pdf_path.read_bytes()
-    except (OSError, ValueError):
-        st.error("The selected report could not be opened from the configured directories.")
+        draft = read_draft(selected, service.draft_version(selected), service)
+        rid = draft["report_id"]
+        source = service.load_pdf(draft)
+        edit = _editing_snapshot(service, draft)
+    except ReviewError as error:
+        st.error(str(error))
         st.stop()
-    baseline = settings.legacy_review_dir / f"{rid}.json"
-    state = saved[rid] if rid in saved else new_review(cast(ReviewDraft, draft))
-    if (
-        state["source_sha256"] != draft["source_sha256"]
-        or hashlib.sha256(pdf_bytes).hexdigest() != draft["source_sha256"]
-    ):
-        st.error("Source PDF changed. Reconcile preparation and review files before continuing.")
-        st.stop()
+    state = edit.state
     st.subheader(rid)
     if message := st.session_state.pop("save_message", None):
         st.success(message)
     st.caption(
         f"Saved pages: {sum(p['verified'] for p in state['pages'])}/{len(state['pages'])} · Report: {state['status'].replace('_', ' ')}"
     )
-    st.caption(
-        "Save each form before changing pages or reports. This local tool is intended for one reviewer at a time."
-    )
+    st.caption("Save each form before changing pages or reports.")
     if draft["draft_extraction_error"]:
         st.warning("Automatic field suggestions failed validation. Annotate this report manually.")
     stage = st.radio(
@@ -161,7 +154,7 @@ def main() -> None:
         horizontal=True,
         key="review_stage",
     )
-    revision_key = f"{rid}_{state['revision']}"
+    revision_key = f"{rid}_{state['revision']}_{edit.sha256 or 'new'}"
     try:
         if stage == "1. Verify page text":
             number = st.selectbox("Page", range(1, len(state["pages"]) + 1), key=f"page_{rid}")
@@ -171,11 +164,11 @@ def main() -> None:
             left, right = st.columns(2)
             with left:
                 st.image(
-                    page_image(str(pdf_path), pdf_path.stat().st_mtime_ns, index),
+                    page_image(draft["source_sha256"], index, source.payload),
                     alt=f"Original PDF, page {number}",
                 )
                 st.download_button(
-                    "Download original PDF", pdf_bytes, pdf_path.name, mime="application/pdf"
+                    "Download original PDF", source.payload, source.filename, mime="application/pdf"
                 )
             with right:
                 st.caption(f"Extraction: {draft['pages'][index]['method']}")
@@ -192,15 +185,8 @@ def main() -> None:
                         state["pages"][index]["verified"],
                     )
                     if st.form_submit_button("Save page"):
-                        updated = update_page(state, index, text, verified, reviewer)
-                        save_review(
-                            target,
-                            updated,
-                            state["revision"],
-                            reviewer,
-                            f"Saved page {number}",
-                            baseline_path=baseline,
-                        )
+                        updated = service.save_page(edit, index, text, verified, reviewer)
+                        _reset_edit()
                         st.session_state["save_message"] = f"Page {number} saved successfully."
                         if verified:
                             remaining = [
@@ -272,21 +258,8 @@ def main() -> None:
                 save = st.form_submit_button("Save work in progress")
                 finish = st.form_submit_button("Mark report reviewed", type="primary")
                 if save or finish:
-                    state["annotations"] = annotations
-                    state["status"] = "in_progress"
-                    if finish:
-                        state["evidence"] = validate_completion(state)
-                        state["status"] = "reviewed"
-                    else:
-                        state.pop("evidence", None)
-                    save_review(
-                        target,
-                        state,
-                        state["revision"],
-                        reviewer,
-                        "Completed review" if finish else "Saved annotations",
-                        baseline_path=baseline,
-                    )
+                    service.save_annotations(edit, annotations, reviewer, complete=finish)
+                    _reset_edit()
                     st.session_state["save_message"] = (
                         f"{rid}: {'review completed' if finish else 'annotation work saved'}."
                     )
@@ -318,7 +291,12 @@ def main() -> None:
                 f"{rid}_review.json",
                 mime="application/json",
             )
-    except ValueError as error:
+    except ReviewConflictError as error:
+        st.session_state["review_conflict"] = str(error)
+    except ReviewError as error:
         st.error(str(error))
-    except OSError:
-        st.error("The report or review could not be accessed. Check the configured directories.")
+    if conflict := st.session_state.get("review_conflict"):
+        st.warning(conflict)
+        if st.button("Reload saved review"):
+            _reset_edit()
+            st.rerun()
