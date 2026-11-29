@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 2026-11-29 · Phase 2 pipeline and review backend
+
+- Add a Typer CLI with resumable OCR, extraction, and draft stages and structured progress.
+- Train and compare three models on a seeded case split from explicitly approved human reviews. Save per-field metrics, confusion matrices, and aggregate exports.
+- Route persistent review access through a validating service with locked revision checks and atomic writes.
+
 ### 2026-11-29 · Phase 1 structure and hygiene
 
 - Organize the apps and installable `oncoextract` package by responsibility. Keep the original Streamlit commands and source imports available.

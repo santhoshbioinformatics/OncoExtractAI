@@ -15,7 +15,7 @@ Open http://127.0.0.1:8502. `make run-app` starts the same reviewer on port 8501
 Keep the configured drafts and PDFs available on local disk. Cloud placeholders
 can delay startup or report loading. [Local configuration](../configs/README.md)
 
-Use one reviewer/session at a time. Enter your name, choose a cohort and report, and save before switching pages or reports. Unsaved form edits are not persisted.
+Enter your name, choose a cohort and report, and save before switching pages or reports. If another session saves the report first, the review service rejects the older submission. Copy your pending changes before reloading the latest saved revision.
 
 ## Review each report
 
@@ -29,6 +29,6 @@ Use one reviewer/session at a time. Enter your name, choose a cohort and report,
 
 New saves go to `ONCOEXTRACT_REVIEW_DIR/<report_id>.json`, which defaults to `~/.local/share/oncoextract/reviews/`. Reviews in `outputs/human_reviews/` are available as read-only source records. Your first save to the working directory uses the source record's revision and history. Files contain corrected page text, values and statuses, exact evidence offsets on completion, reviewer actions, timestamps, and revision numbers. The action history records who took each action and when.
 
-The progress indicator counts completed records in the current dataset, including legacy reviews with AI-assisted attribution. Download a completed report from its review screen. Training eligibility stays false until independent adjudication and a validated training export. Completion verifies workflow requirements and exact text matching.
+The progress indicator counts completed records in the current dataset, including legacy reviews with AI-assisted attribution. Download a completed report from its review screen. The study pipeline requires a separate human approval tied to the saved revision. Completion verifies workflow requirements and exact text matching. [Pipeline guide](PIPELINE.md)
 
 Use `outputs/dataset_preparation/review_index.md` as a read-only reference and enter decisions in the application.

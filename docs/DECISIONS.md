@@ -27,3 +27,17 @@ Implementation modules live under `src/oncoextract/` and Streamlit code lives un
 ## 2026-11-29 · Make legacy GDC acquisition explicit
 
 The GDC command exits before accessing files or the network unless an operator passes `--allow-download`. The enabled path writes to a dedicated working directory, labels report annotations as heuristic suggestions, and marks each suggestion ineligible for training. Batch preparation and synthetic model training create new artifacts without replacing existing files.
+
+## 2026-11-29 · Cache the stages and publish drafts separately
+
+The Typer preparation stages use per-report receipts keyed by their inputs and processing versions. Successful stage results are available after an interrupted run. The persistent reviewer expects the draft JSON at a stable path, so publication checks any existing draft and requires a new destination when its contents differ. Original PDFs and machine drafts remain source inputs. Batch progress reports counts and error codes.
+
+## 2026-11-29 · Pin human approvals to exact review snapshots
+
+The operator's approval manifest supplies an affirmative human attestation, case grouping, and the SHA-256 of each review snapshot. Page verification and the complete action history determine whether AI-assisted attribution is present. A later edit requires approval of the new snapshot. This keeps the existing review JSON contract intact and lets the same verified cohort feed all three models on a deterministic case split. The run records its data and configuration fingerprints with the evaluation output.
+
+A saved review can document uncertainty with an exact quote and explanation even when the reviewer leaves the value blank. The learner keeps that training label distinct from missing documentation. A prediction of uncertainty without a candidate is sent to manual review under the extraction schema. Scoring compares decimal measurements by magnitude so differences in the decimal position affect the value score.
+
+## 2026-11-29 · Lock working review writes and bind forms to their rendered revision
+
+The review service validates the saved JSON while retaining unknown metadata. It obtains a per-report file lock before comparing the revision, source identity, and history, then flushes a temporary file and replaces the working snapshot atomically. A form keeps the revision and digest it displayed so a rerun cannot apply old widget values to a newer saved review. Original snapshots supply the initial history when creating a working review.

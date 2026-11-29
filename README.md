@@ -21,7 +21,7 @@ local lint, formatting, type checking, and secret scanning before commits.
 The persistent reviewer opens at http://127.0.0.1:8501. It discovers prepared
 reports from the configured draft directories. For batch preparation, set the
 PDF and audit-manifest paths, then run `make run-pipeline`.
-[Local configuration](configs/README.md) · [Reviewer guide](docs/HUMAN_DATASET_REVIEW.md)
+[Local configuration](configs/README.md) · [Reviewer guide](docs/HUMAN_DATASET_REVIEW.md) · [Pipeline guide](docs/PIPELINE.md)
 
 To run the interactive synthetic research demo:
 
@@ -120,6 +120,13 @@ python scripts/validate_demo_data.py
 ```
 
 ## Evaluation
+
+Run the human-reviewed study with `.venv/bin/oncoextract evaluate --labels <manifest>`.
+It requires an approved set of complete human reviews. The CLI holds out entire
+cases and writes the three-model report and metrics to the configured evaluation
+directory. The [pipeline guide](docs/PIPELINE.md) describes approvals and exports.
+
+### Interactive demo checks
 
 The dashboard compares logistic regression, Linear SVM, and XGBoost against the same synthetic reference annotations. These eight handcrafted reports (32 fields) are also used for model training, so the displayed scores are in-sample checks useful for regression testing and workflow demonstration only. They are not held-out validation results. They are not estimates of clinical accuracy, should not be generalized beyond these fixtures, and should always display the label **Illustrative synthetic results** with their denominators.
 

@@ -19,6 +19,9 @@ Run the apps and scripts from the checkout root. Copy [`.env.example`](../.env.e
 | `ONCOEXTRACT_REVIEW_DIR` | `<work root>/reviews/` | Writable review snapshots |
 | `ONCOEXTRACT_MODEL_OUTPUT_DIR` | `<work root>/models/` | Newly trained artifacts. Also searched when a model is absent from the configured model source. |
 | `ONCOEXTRACT_DATASET_OUTPUT_DIR` | `<work root>/datasets/` | Output of explicit legacy GDC acquisition |
+| `ONCOEXTRACT_PIPELINE_CACHE_DIR` | `<work root>/cache/` | Private stage receipts and trained study artifacts |
+| `ONCOEXTRACT_EVALUATION_OUTPUT_DIR` | `<work root>/evaluation/` | Evaluation reports and aggregate export bundles |
+| `ONCOEXTRACT_HUMAN_LABELS_MANIFEST` | Unset | Operator-approved human review snapshots for model studies |
 
 Use a private, locally resident working directory. To use a separate external copy of existing sources, point the input settings at that copy. Writers reject paths inside the protected input locations, including the legacy workspace directories. Relative PDF references from old manifests resolve against the matching configured source root. Absolute PDF references must resolve within a configured PDF root.
 
@@ -28,4 +31,6 @@ Batch preparation and training publish new artifacts in their respective working
 
 ## Processing options
 
-`ONCOEXTRACT_TESSERACT_COMMAND` defaults to `tesseract` and also accepts an absolute executable path. `ONCOEXTRACT_SEED` defaults to `13` for the synthetic training CLI. Install Tesseract and the required language data with the operating system package manager.
+Install Tesseract and the required language data with the operating system package manager. `ONCOEXTRACT_TESSERACT_COMMAND` defaults to `tesseract` and also accepts an absolute executable path. Batch OCR uses `ONCOEXTRACT_OCR_LANGUAGE` (default `eng`), `ONCOEXTRACT_OCR_PAGE_SEGMENTATION` (default `3`, accepted values `3`, `4`, `6`, and `11`), and `ONCOEXTRACT_OCR_TIMEOUT_SECONDS` (default `120`).
+
+Model studies use `ONCOEXTRACT_SEED` (default `13`) and `ONCOEXTRACT_TEST_FRACTION` (default `0.25`). For command usage, label provenance requirements, and cache behavior, see the [pipeline guide](../docs/PIPELINE.md).
