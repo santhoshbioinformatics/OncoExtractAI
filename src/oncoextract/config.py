@@ -1,7 +1,7 @@
 """Typed settings for read-only sources and local working destinations."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -57,8 +57,17 @@ class Settings(BaseSettings):
     review_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "reviews"))
     model_output_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "models"))
     dataset_output_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "datasets"))
+    pipeline_cache_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "cache"))
+    evaluation_output_dir: Path = Field(
+        default_factory=lambda data: _from_work_root(data, "evaluation")
+    )
+    human_labels_manifest: Path | None = None
     seed: int = 13
+    test_fraction: float = Field(default=0.25, gt=0, lt=1)
     tesseract_command: str = "tesseract"
+    ocr_language: str = "eng"
+    ocr_page_segmentation: Literal[3, 4, 6, 11] = 3
+    ocr_timeout_seconds: float = Field(default=120, gt=0)
 
     @field_validator(
         "workspace_root",
@@ -74,12 +83,26 @@ class Settings(BaseSettings):
         "review_dir",
         "model_output_dir",
         "dataset_output_dir",
+        "pipeline_cache_dir",
+        "evaluation_output_dir",
         mode="after",
     )
     @classmethod
     def normalize_path(cls, value: Path) -> Path:
         """Expand the home directory and normalize relative settings."""
         return value.expanduser().resolve()
+
+    @field_validator("human_labels_manifest", mode="after")
+    @classmethod
+    def normalize_manifest(cls, value: Path | None) -> Path | None:
+        """Normalize the optional operator-approved label manifest path."""
+        return cls.normalize_path(value) if value is not None else None
+
+    @field_validator("ocr_page_segmentation", mode="before")
+    @classmethod
+    def parse_ocr_page_segmentation(cls, value: object) -> object:
+        """Convert an environment value to a supported numeric OCR mode."""
+        return int(value) if isinstance(value, str) else value
 
     def resolve_pdf(self, reference: str | Path) -> Path:
         """Resolve a legacy PDF reference entirely within a configured source root."""
@@ -128,7 +151,9 @@ class Settings(BaseSettings):
                 for name in ("data", "models", "outputs", "Final dataset", "OncoExtractAI_Data")
             ),
         )
-        if any(path.is_relative_to(root.resolve()) for root in protected):
+        if path == self.human_labels_manifest or any(
+            path.is_relative_to(root.resolve()) for root in protected
+        ):
             raise ValueError("The destination is in a read-only data or model location.")
         return path
 
@@ -140,6 +165,8 @@ class Settings(BaseSettings):
             self.draft_output_dir,
             self.model_output_dir,
             self.dataset_output_dir,
+            self.pipeline_cache_dir,
+            self.evaluation_output_dir,
         )
         if not any(path.is_relative_to(root) for root in working):
             raise ValueError("The destination must be inside a configured working directory.")
