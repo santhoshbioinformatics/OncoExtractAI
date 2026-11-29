@@ -13,6 +13,7 @@ from oncoextract.extraction.qa_detector import QADetector
 from oncoextract.models.ml_model import (
     MODEL_METHODS,
     MLModelError,
+    PathologyMLExtractor,
     ml_extract,
     model_path_for_method,
 )
@@ -35,19 +36,26 @@ class ExtractionPipelineError(RuntimeError):
 def _artifact_version(method: ExtractionMethod) -> str:
     """Return a reproducible implementation/artifact identifier."""
 
-    artifact = model_path_for_method(method)
+    return artifact_version(model_path_for_method(method), method)
+
+
+def artifact_version(artifact: Path, method: ExtractionMethod) -> str:
+    """Fingerprint an explicit model artifact and extraction implementation."""
+
     # Include both the learned artifact and shared post-processing implementation.
-    hasher = hashlib.sha256(artifact.read_bytes())
+    with artifact.open("rb") as handle:
+        hasher = hashlib.file_digest(handle, "sha256")
     package = Path(__file__).resolve().parents[1]
     for filename in (
         "models/ml_model.py",
         "extraction/extractor.py",
         "extraction/evidence_validator.py",
         "extraction/qa_detector.py",
+        "extraction/workflow.py",
         "schemas.py",
     ):
         hasher.update((package / filename).read_bytes())
-    digest = hasher.hexdigest()[:16]
+    digest = hasher.hexdigest()
     family = {"ml": "tfidf-logreg", "svm": "tfidf-svm", "xgboost": "tfidf-xgboost"}[method]
     return f"{family}-sha256:{digest}"
 
@@ -83,6 +91,9 @@ def validate_result_contract(result: ExtractionResult) -> ExtractionResult:
 def run_extraction_pipeline(
     report: Mapping[str, Any],
     method: ExtractionMethod,
+    *,
+    model: PathologyMLExtractor | None = None,
+    model_version: str | None = None,
 ) -> ExtractionResult:
     """Run one extraction method and return schema-validated output."""
 
@@ -94,7 +105,9 @@ def run_extraction_pipeline(
     try:
         if method not in MODEL_METHODS:
             raise ExtractionPipelineError(f"Unsupported extraction method: {method}.")
-        result = ml_extract(report_text, report_id, method=method)
+        if (model is None) != (model_version is None):
+            raise ExtractionPipelineError("An explicit model requires its recorded version.")
+        result = ml_extract(report_text, report_id, model=model, method=method)
         result = EvidenceValidator().validate_and_flag(result, report_text)
         document_data = report.get("processed_document")
         document = ProcessedDocument.model_validate(document_data) if document_data else None
@@ -103,16 +116,16 @@ def run_extraction_pipeline(
         cancer_type = report.get("cancer_type")
         # The final schema round trip validates externally supplied cohort values.
         result.cancer_type = cast(CancerType | None, str(cancer_type) if cancer_type else None)
-        result.model_version = _artifact_version(method)
+        result.model_version = (
+            model_version if model_version is not None else _artifact_version(method)
+        )
         result.source_report_digest = (
             str(report.get("source_report_digest"))
             if report.get("source_report_digest")
             else "sha256:" + hashlib.sha256(report_text.encode("utf-8")).hexdigest()
         )
-        if report.get("processed_document"):
-            result.document_provenance = ProcessedDocument.model_validate(
-                report["processed_document"]
-            ).provenance
+        if document is not None:
+            result.document_provenance = document.provenance
         page_ranges = report.get("page_ranges")
         if isinstance(page_ranges, list):
             for variable in result.variables:

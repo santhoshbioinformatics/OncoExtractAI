@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 MAX_PDF_BYTES = 25 * 1024 * 1024
 MAX_PDF_PAGES = 100
+MAX_RENDERED_PAGE_PIXELS = 40_000_000
 PROCESSOR_VERSION = "pymupdf-tesseract-1.0"
 
 
@@ -100,11 +101,17 @@ def assess_text_quality(text: str) -> OCRQualityAssessment:
     return OCRQualityAssessment(label=label, score=round(score, 3), reasons=reasons)
 
 
-def _render_page(page: Page, dpi: int = 300, rotation_degrees: int = 0) -> bytes:
+def render_page_image(page: Page, dpi: int = 300, rotation_degrees: int = 0) -> bytes:
+    """Rasterize an open PDF page as PNG for local OCR or preview."""
+
     import pymupdf as fitz
 
     matrix = fitz.Matrix(dpi / 72, dpi / 72).prerotate(rotation_degrees)
+    bounds = (page.rect * matrix).irect
+    if bounds.width * bounds.height > MAX_RENDERED_PAGE_PIXELS:
+        raise PDFProcessingError("The rendered page exceeds the 40 megapixel limit.")
     pixmap = page.get_pixmap(matrix=matrix, alpha=False)
+    pixmap.set_dpi(dpi, dpi)
     return pixmap.tobytes("png")
 
 
@@ -120,7 +127,9 @@ def render_pdf_page(
             raise PDFProcessingError("Page number is outside the document.")
         if rotation_degrees not in {0, 90, 180, 270}:
             raise PDFProcessingError("Page rotation must be 0, 90, 180, or 270 degrees.")
-        return _render_page(document[page_number - 1], dpi=dpi, rotation_degrees=rotation_degrees)
+        return render_page_image(
+            document[page_number - 1], dpi=dpi, rotation_degrees=rotation_degrees
+        )
 
 
 def process_pdf(
@@ -176,7 +185,7 @@ def process_pdf(
             try:
                 raw_text = (
                     service.extract_text(
-                        _render_page(page, rotation_degrees=rotation),
+                        render_page_image(page, rotation_degrees=rotation),
                         language=ocr_language,
                         page_segmentation=ocr_page_segmentation,
                         auto_orient=auto_orient,

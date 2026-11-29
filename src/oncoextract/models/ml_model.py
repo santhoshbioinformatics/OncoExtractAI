@@ -14,7 +14,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, cast
 
-from oncoextract.config import get_settings
+from oncoextract.config import Settings, get_settings
 from oncoextract.extraction.extractor import (
     PATTERNS,
     _choose_best_match,
@@ -66,11 +66,11 @@ class MLModelError(RuntimeError):
     """Raised when a model cannot be trained, loaded, or applied safely."""
 
 
-def model_path_for_method(method: str) -> Path:
+def model_path_for_method(method: str, *, settings: Settings | None = None) -> Path:
     """Find a model in the configured source or local working directory."""
     if method not in MODEL_METHODS:
         raise MLModelError(f"Unsupported ML method: {method}.")
-    settings = get_settings()
+    settings = settings or get_settings()
     name = f"pathology_{method}_extractor.joblib"
     source = settings.model_dir / name
     return source if source.is_file() else settings.model_output_dir / name
@@ -120,13 +120,11 @@ def _status_label(status: DocumentationStatus, gold_value: str | None) -> str:
         return NEGATED_LABEL
     if status == DocumentationStatus.NOT_DOCUMENTED and not value:
         return ABSENT_LABEL
-    if status == DocumentationStatus.CANNOT_BE_ASSIGNED and not value:
+    if status == DocumentationStatus.CANNOT_BE_ASSIGNED and value.casefold() not in {"ptx", "pnx"}:
         return CANNOT_ASSIGN_LABEL
-    if not value:
-        return ABSENT_LABEL
     if status == DocumentationStatus.UNCERTAIN:
         return f"{UNCERTAIN_PREFIX}{value}"
-    return value
+    return value or ABSENT_LABEL
 
 
 def _decode_label(label: str) -> tuple[str | None, DocumentationStatus | None]:
@@ -139,7 +137,7 @@ def _decode_label(label: str) -> tuple[str | None, DocumentationStatus | None]:
     if label in special:
         return None, special[label]
     if label.startswith(UNCERTAIN_PREFIX):
-        return label[len(UNCERTAIN_PREFIX) :], DocumentationStatus.UNCERTAIN
+        return label[len(UNCERTAIN_PREFIX) :] or None, DocumentationStatus.UNCERTAIN
     return label, None
 
 
@@ -518,6 +516,14 @@ def _variable_from_prediction(
     else:
         confidence_note = f"Model probability={prediction.confidence:.3f} (uncalibrated)."
     decisive = _prediction_is_decisive(prediction)
+
+    if forced_status == DocumentationStatus.UNCERTAIN and decoded_value is None:
+        return _manual_review_variable(
+            variable_name,
+            report_text,
+            confidence_note,
+            "ML predicted uncertainty without a candidate value.",
+        )
 
     if forced_status in {
         DocumentationStatus.NOT_DOCUMENTED,

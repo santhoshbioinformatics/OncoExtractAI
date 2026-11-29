@@ -9,10 +9,18 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+def _make_private_directory(directory: Path) -> None:
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    except FileNotFoundError:
+        _make_private_directory(directory.parent)
+        directory.mkdir(mode=0o700, exist_ok=True)
+
+
 @contextmanager
 def stage_new_artifact(target: Path) -> Iterator[Path]:
     """Yield a private staging path and link it into place exclusively on success."""
-    target.parent.mkdir(parents=True, exist_ok=True)
+    _make_private_directory(target.parent)
     descriptor, name = tempfile.mkstemp(dir=target.parent)
     os.close(descriptor)
     staged = Path(name)
@@ -23,12 +31,21 @@ def stage_new_artifact(target: Path) -> Iterator[Path]:
         staged.unlink(missing_ok=True)
 
 
-def write_text_once(target: Path, content: str) -> None:
-    """Write UTF-8 text once, allowing an existing byte-identical result."""
+def write_text_once(target: Path, content: str) -> bool:
+    """Publish UTF-8 text and return whether a new artifact was created."""
     encoded = content.encode("utf-8")
+    if target.exists():
+        if target.read_bytes() != encoded:
+            raise FileExistsError
+        return False
     try:
         with stage_new_artifact(target) as staged:
-            staged.write_bytes(encoded)
+            with staged.open("wb") as handle:
+                handle.write(encoded)
+                handle.flush()
+                os.fsync(handle.fileno())
     except FileExistsError:
         if target.read_bytes() != encoded:
             raise
+        return False
+    return True
