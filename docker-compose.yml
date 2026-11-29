@@ -1,0 +1,62 @@
+name: oncoextract
+
+services:
+  reviewer:
+    build:
+      context: .
+      args:
+        APP_UID: "${ONCOEXTRACT_UID:-10001}"
+        APP_GID: "${ONCOEXTRACT_GID:-10001}"
+    environment:
+      ONCOEXTRACT_PDF_ROOT: /inputs/pdfs
+      ONCOEXTRACT_ALTERNATE_PDF_ROOT: /inputs/alternate-pdfs
+      ONCOEXTRACT_DRAFT_DIR: /inputs/drafts
+      ONCOEXTRACT_LEGACY_REVIEW_DIR: /inputs/reviews
+      ONCOEXTRACT_MODEL_DIR: /inputs/models
+      ONCOEXTRACT_WORK_ROOT: /work
+    ports:
+      - "127.0.0.1:${ONCOEXTRACT_PORT:-8501}:8501"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev
+    volumes:
+      - type: bind
+        source: "${ONCOEXTRACT_PDF_ROOT:-./Final dataset}"
+        target: /inputs/pdfs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ONCOEXTRACT_ALTERNATE_PDF_ROOT:-./OncoExtractAI_Data}"
+        target: /inputs/alternate-pdfs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ONCOEXTRACT_DRAFT_DIR:-./outputs/dataset_preparation}"
+        target: /inputs/drafts
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ONCOEXTRACT_LEGACY_REVIEW_DIR:-./outputs/human_reviews}"
+        target: /inputs/reviews
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${ONCOEXTRACT_MODEL_DIR:-./models}"
+        target: /inputs/models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: review-work
+        target: /work
+
+volumes:
+  review-work:

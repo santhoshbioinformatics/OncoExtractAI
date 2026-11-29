@@ -4,7 +4,7 @@ PYTHON ?= $(VENV)/bin/python
 PATH := $(abspath $(VENV))/bin:$(PATH)
 export PATH
 
-.PHONY: setup lock lint type-check test coverage run-app run-pipeline
+.PHONY: setup lock reviewer-lock lint type-check test coverage run-app run-pipeline
 
 setup:
 	@test -x "$(PYTHON)" || "$(PYTHON_BOOTSTRAP)" -m venv "$(VENV)"
@@ -16,6 +16,13 @@ lock:
 	CUSTOM_COMPILE_COMMAND="make lock" "$(PYTHON)" -m piptools compile --allow-unsafe --strip-extras --extra dev -c requirements-platform.txt -c requirements.txt -o requirements-dev.txt pyproject.toml
 	printf '\n-r requirements-platform.txt\n' >> requirements.txt
 	printf '\n-r requirements-platform.txt\n' >> requirements-dev.txt
+	$(MAKE) reviewer-lock
+
+reviewer-lock:
+	CUSTOM_COMPILE_COMMAND="make reviewer-lock" "$(PYTHON)" -m piptools compile --strip-extras -c requirements.txt -o requirements-reviewer.txt requirements-reviewer.in
+	@if ! grep -q '^watchdog==' requirements-reviewer.txt; then \
+		awk '/^watchdog==/ {print "\n" $$0}' requirements-platform.txt >> requirements-reviewer.txt; \
+	fi
 
 lint:
 	"$(PYTHON)" -m ruff check .

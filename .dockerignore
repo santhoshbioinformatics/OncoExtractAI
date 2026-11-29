@@ -1,0 +1,11 @@
+# Allow only the files needed by the persistent reviewer image.
+**
+!Dockerfile
+!requirements-reviewer.txt
+!LICENSE.md
+!review_dataset.py
+!.streamlit/config.toml
+!src/oncoextract/**/*.py
+!src/oncoextract/py.typed
+!apps/__init__.py
+!apps/review_app/**/*.py
