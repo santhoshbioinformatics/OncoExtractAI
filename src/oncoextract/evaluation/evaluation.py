@@ -25,6 +25,29 @@ from oncoextract.schemas import (
 )
 
 
+def values_match(extracted: str | None, gold: str | None) -> bool:
+    """Compare nonempty values, keeping decimal positions in measurements."""
+    if extracted is None or gold is None:
+        return extracted is None and gold is None
+    if extracted == gold:
+        return True
+
+    def centimeters(value: str) -> Decimal | None:
+        measurement = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(cm|mm)\s*", value, re.IGNORECASE)
+        if measurement is None:
+            return None
+        try:
+            exponent = "e-1" if measurement[2].casefold() == "mm" else ""
+            return Decimal(measurement[1] + exponent)
+        except InvalidOperation:
+            return None
+
+    extracted_size, gold_size = centimeters(extracted), centimeters(gold)
+    if extracted_size is not None or gold_size is not None:
+        return extracted_size is not None and extracted_size == gold_size
+    return re.sub(r"[^a-z0-9]", "", extracted.lower()) == re.sub(r"[^a-z0-9]", "", gold.lower())
+
+
 class Evaluator:
     """Computes evaluation metrics for extraction results."""
 
@@ -259,29 +282,7 @@ class Evaluator:
 
     def _values_match(self, extracted: Optional[str], gold: Optional[str]) -> bool:
         """Check if extracted value matches gold value with some flexibility."""
-        if extracted is None or gold is None:
-            return extracted is None and gold is None
-        if extracted == gold:
-            return True
-
-        # Normalize for comparison
-        extracted_norm = re.sub(r"[^a-z0-9]", "", extracted.lower())
-        gold_norm = re.sub(r"[^a-z0-9]", "", gold.lower())
-
-        if extracted_norm == gold_norm:
-            return True
-
-        # Canonical centimetre values compare exactly after decimal normalization.
-        if "cm" in extracted.lower() and "cm" in gold.lower():
-            ext_num = re.search(r"(\d+\.?\d*)", extracted)
-            gold_num = re.search(r"(\d+\.?\d*)", gold)
-            if ext_num and gold_num:
-                try:
-                    return Decimal(ext_num.group(1)) == Decimal(gold_num.group(1))
-                except InvalidOperation:
-                    return False
-
-        return False
+        return values_match(extracted, gold)
 
     def compute_overall_metrics(
         self,

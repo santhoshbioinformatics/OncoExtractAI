@@ -32,4 +32,4 @@ run-app:
 	"$(PYTHON)" -m streamlit run review_dataset.py --server.address=127.0.0.1
 
 run-pipeline:
-	"$(PYTHON)" scripts/prepare_review_dataset.py
+	"$(PYTHON)" -m oncoextract draft
