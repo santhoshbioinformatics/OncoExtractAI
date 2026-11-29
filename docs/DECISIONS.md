@@ -65,3 +65,7 @@ The coverage gate measures the entire installable `oncoextract` package and coun
 ## 2026-11-29 · Mount container inputs read-only
 
 The reviewer container uses a dedicated dependency lock constrained to the project's main runtime lock. This keeps the app image small and keeps Python extraction and model training in the standard environment. Compose runs the reviewer as a non-root account, mounts existing input directories read-only, and keeps new review work in a named volume. Its host port is bound to loopback. An allowlist limits the build context to the reviewer application, package, and dependency metadata.
+
+## 2026-11-29 · Keep reviewer controls usable on Streamlit 1.53.1
+
+The reviewer checks Streamlit widget signatures for features that were added after 1.53.1. The older runtime uses radio buttons for navigation, a toggle to load the evidence reference on demand, and visible text for PDF labels and alert headings. The documented and locked project environment remains on Streamlit 1.67.0.

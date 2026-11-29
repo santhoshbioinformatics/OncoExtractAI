@@ -15,6 +15,7 @@ import pymupdf
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from apps.review_app import editor
 from oncoextract.config import Settings
 from oncoextract.review.dataset_review import ReviewState, new_review, validate_completion
 from oncoextract.review.service import ReviewConflictError, ReviewError, ReviewService
@@ -249,6 +250,9 @@ def test_load_rejects_invalid_snapshots_and_index_counts_unreadable_records(
 def _review_app(
     review_service: ReviewService, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[AppTest, Path]:
+    if not hasattr(AppTest, "segmented_control"):
+        # Earlier AppTest runtimes mock the component registry and cannot mount CCv2.
+        monkeypatch.setattr(editor, "review_shortcuts", lambda *_args: None)
     settings = review_service.settings
     for name, path in {
         "WORKSPACE_ROOT": settings.workspace_root,
@@ -324,7 +328,17 @@ def test_app_autosaves_pages_and_fields_and_explains_completion(
     assert saved is not None and saved.state["revision"] == 2
     assert saved.state["pages"][0]["verified"]
 
-    app.segmented_control[0].set_value("Annotate fields").run()
+    step = next((widget for widget in app.radio if widget.label == "Review step"), None)
+    if step is None:
+        step = app.segmented_control[0]
+    step.set_value("Annotate fields").run()
+    assert not app.exception
+    for toggle in app.toggle:
+        if toggle.label == "Show verified text for evidence":
+            toggle.set_value(True).run()
+            assert not app.exception
+            assert any(item.value == "Synthetic corrected verification page" for item in app.text)
+            break
     complete = app.button(key="complete_report")
     assert complete.disabled
     assert any("Resolve the field" in note.value for note in app.caption)

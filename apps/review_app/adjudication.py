@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
+from apps.review_app.widgets import select_view
 from oncoextract.review.adjudication import AdjudicationService, CandidateReview, DecisionSource
 from oncoextract.review.dataset_review import (
     FIELDS,
@@ -245,11 +246,9 @@ def render_adjudication(service: ReviewService, reviewer: str) -> None:
     """Render comparisons and exports for independent reviews in the local workspace."""
     st.header("Adjudication")
     adjudication = AdjudicationService(service.settings)
-    view = st.segmented_control(
+    view = select_view(
         "Adjudication view",
         ("Compare reviews", "Export labels"),
-        default="Compare reviews",
-        required=True,
         label_visibility="collapsed",
         key="adjudication_view",
     )

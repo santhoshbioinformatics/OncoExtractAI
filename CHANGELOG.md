@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 2026-11-29 · Reviewer compatibility fix
+
+- Keep review and adjudication usable on Streamlit 1.53.1 with native fallbacks for navigation, PDF labels, alerts, and the verified-text panel.
+
 ### 2026-11-29 · Phase 4 quality and container deployment
 
 - Add targeted quality regressions, a legacy-schema check using temporary copies, and an 80% package coverage gate.

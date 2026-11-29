@@ -58,17 +58,15 @@ def test_compare_and_export_final_answer(tmp_path, monkeypatch) -> None:
     assert finalized.state["annotations"]["tumor_size"]["value"] == "3 cm"
     assert finalized.provenance["field_sources"]["tumor_size"] == "second"
 
-    exporter = AppTest.from_string(
-        "from apps.review_app.adjudication import _render_export\n"
-        "from oncoextract.config import get_settings\n"
-        "from oncoextract.review.adjudication import AdjudicationService\n"
-        "_render_export(AdjudicationService(get_settings()))",
-        default_timeout=45,
-    ).run()
-    exporter.button(key="adjudication_prepare_export").click().run()
-    assert not exporter.exception
-    assert exporter.get("download_button")
-    _, payload = exporter.session_state["adjudication_export"]
+    view = next((widget for widget in app.radio if widget.label == "Adjudication view"), None)
+    if view is None:
+        view = app.segmented_control(key="adjudication_view")
+    view.set_value("Export labels").run()
+    assert not app.exception
+    app.button(key="adjudication_prepare_export").click().run()
+    assert not app.exception
+    assert app.get("download_button")
+    _, payload = app.session_state["adjudication_export"]
     (record,) = json.loads(payload)["records"]
     assert record["report_id"] == draft["report_id"]
     assert text not in payload

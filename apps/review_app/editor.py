@@ -6,12 +6,14 @@ import json
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
+from inspect import signature
 from pathlib import Path
 from typing import Literal
 
 import streamlit as st
 
 from apps.review_app.keyboard import review_shortcuts
+from apps.review_app.widgets import select_view
 from oncoextract.review.dataset_review import (
     FIELDS,
     STATUSES,
@@ -32,6 +34,9 @@ from oncoextract.review.service import (
 
 PAGE_STEP = "Verify pages"
 FIELD_STEP = "Annotate fields"
+_SUPPORTS_ALERT_TITLE = "title" in signature(st.warning).parameters
+_SUPPORTS_IMAGE_ALT = "alt" in signature(st.image).parameters
+_SUPPORTS_STATEFUL_EXPANDER = "on_change" in signature(st.expander).parameters
 _AnnotationAttribute = Literal["status", "value", "page", "quote", "notes"]
 
 
@@ -211,15 +216,24 @@ def _move_page(editor: ReviewEditor, number: int) -> None:
         st.session_state[editor.key("page")] = number
 
 
+def _alert(title: str, body: str, *, error: bool = False) -> None:
+    render = st.error if error else st.warning
+    icon = ":material/error:" if error else ":material/warning:"
+    if _SUPPORTS_ALERT_TITLE:
+        render(body, title=title, icon=icon)
+    else:
+        render(f"**{title}**\n\n{body}", icon=icon)
+
+
 def _save_status(editor: ReviewEditor) -> None:
     if editor.conflict:
-        st.warning(editor.conflict, title="Revision conflict", icon=":material/warning:")
+        _alert("Revision conflict", editor.conflict)
         st.caption(
             "Your pending edits are still in this editor. Reload to open the latest revision."
         )
         st.button("Reload saved review", key="reload_review", on_click=_reload_editor)
     elif editor.error:
-        st.error(editor.error, title="Changes could not be saved", icon=":material/error:")
+        _alert("Changes could not be saved", editor.error, error=True)
         with st.container(horizontal=True):
             st.button(
                 "Try saving again", key="retry_review", on_click=_save_pending, args=(editor,)
@@ -288,7 +302,11 @@ def _pages(editor: ReviewEditor) -> None:
         except ReviewError as error:
             st.error(str(error))
             return
-        st.image(image, alt=f"Page {number} of the original report PDF.", width="stretch")
+        description = f"Page {number} of the original report PDF."
+        if _SUPPORTS_IMAGE_ALT:
+            st.image(image, alt=description, width="stretch")
+        else:
+            st.image(image, caption=description, width="stretch")
         st.download_button(
             "Download original PDF",
             source.payload,
@@ -398,6 +416,13 @@ def _field_card(editor: ReviewEditor, field: str, issue: str | None) -> None:
                 st.warning(issue, icon=":material/info:")
 
 
+def _reference_page(editor: ReviewEditor) -> None:
+    pages = editor.edit.state["pages"]
+    number = st.selectbox("Reference page", range(1, len(pages) + 1), key=editor.key("reference"))
+    if number is not None:
+        st.text(pages[number - 1]["text"])
+
+
 def _fields(editor: ReviewEditor) -> None:
     state = editor.edit.state
     preview = deepcopy(state)
@@ -412,19 +437,18 @@ def _fields(editor: ReviewEditor) -> None:
         st.caption("Keyboard shortcut · Alt+Shift+P opens page verification")
     if page_issue := issues.get("pages"):
         st.warning(page_issue, icon=":material/assignment_late:")
-    reference = st.expander(
-        "Verified text for evidence",
-        icon=":material/description:",
-        key=editor.key("reference_expander"),
-        on_change="rerun",
-    )
-    if reference.open:
-        with reference:
-            number = st.selectbox(
-                "Reference page", range(1, len(state["pages"]) + 1), key=editor.key("reference")
-            )
-            if number is not None:
-                st.text(state["pages"][number - 1]["text"])
+    reference_key = editor.key("reference_expander")
+    if _SUPPORTS_STATEFUL_EXPANDER:
+        with st.expander(
+            "Verified text for evidence",
+            icon=":material/description:",
+            key=reference_key,
+            on_change="rerun",
+        ) as reference:
+            if reference.open:
+                _reference_page(editor)
+    elif st.toggle("Show verified text for evidence", key=reference_key):
+        _reference_page(editor)
     if editor.draft["annotations"] and st.toggle(
         "Show unverified machine suggestions", key=editor.key("show_machine_suggestions")
     ):
@@ -465,10 +489,9 @@ def render_editor(editor: ReviewEditor) -> None:
         or is_ai_assisted_reviewer(editor.actor)
         or is_ai_assisted_review(state)
     ):
-        st.warning(
+        _alert(
+            "AI-assisted review",
             "Use these answers as assisted review only. They are excluded from human ground truth.",
-            title="AI-assisted review",
-            icon=":material/warning:",
         )
     status, step = st.columns([1, 2], vertical_alignment="center")
     with status:
@@ -478,11 +501,9 @@ def render_editor(editor: ReviewEditor) -> None:
         else:
             st.caption("Edits save when you leave a field or change a selection.")
     with step:
-        selected = st.segmented_control(
+        selected = select_view(
             "Review step",
             (PAGE_STEP, FIELD_STEP),
-            default=PAGE_STEP,
-            required=True,
             key=editor.key("step"),
             disabled=editor.dirty,
         )
