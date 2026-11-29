@@ -5,10 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from src.ml_model import MODEL_LABELS, MODEL_METHODS
 
+pytestmark = pytest.mark.usefixtures("demo_model_artifacts")
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 PASTE_APPROVAL_LABEL = (

@@ -13,7 +13,7 @@ def test_retired_and_unknown_methods_cannot_run(method):
         run_extraction_pipeline({"report_id": "RETIRED", "text": "pT2a pN0."}, method)
 
 
-def test_all_models_use_same_report_and_distinct_artifact_provenance():
+def test_all_models_use_same_report_and_distinct_artifact_provenance(demo_model_artifacts):
     report = load_synthetic_reports()[0]
     results = run_all_pipelines(report)
     assert tuple(results) == MODEL_METHODS

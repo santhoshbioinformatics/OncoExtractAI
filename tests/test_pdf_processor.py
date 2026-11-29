@@ -6,16 +6,16 @@ import pymupdf as fitz
 import pytest
 from PIL import Image, ImageDraw
 
+from src.ocr_service import OCRServiceError
 from src.pdf_processor import (
     PDFProcessingError,
-    assess_text_quality,
     assemble_accepted_text,
+    assess_text_quality,
     merge_reprocessed_document,
     process_pdf,
     render_pdf_page,
     validate_pdf_upload,
 )
-from src.ocr_service import OCRServiceError
 from src.schemas import ProcessedDocument
 
 

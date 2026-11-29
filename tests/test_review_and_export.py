@@ -21,7 +21,6 @@ from src.schemas import (
     VariableExtraction,
 )
 
-
 REVIEW_REPORT = (
     "Invasive adenocarcinoma; Tumor size: 3.2 cm; pT2a; pN0. "
     "Tumor size is approximately 4.0 cm due to fragmented specimen. "

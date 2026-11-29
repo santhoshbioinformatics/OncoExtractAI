@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import builtins
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -22,7 +21,6 @@ from src.ml_model import (
 )
 from src.schemas import CORE_VARIABLES, DocumentationStatus
 from src.workflow import ExtractionPipelineError, run_extraction_pipeline
-
 
 CLEAN_REPORT = (
     "FINAL DIAGNOSIS:\n"
