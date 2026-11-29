@@ -88,6 +88,25 @@ class ReviewState(TypedDict):
     evidence: NotRequired[dict[str, list[ReviewEvidence]]]
 
 
+def reviewer_identity(name: str) -> str:
+    """Return the case-insensitive key for a reviewer's display name."""
+    return " ".join(name.split()).casefold()
+
+
+def is_ai_assisted_reviewer(name: str) -> bool:
+    """Recognize an explicitly AI-assisted reviewer name."""
+    return reviewer_identity(name).endswith("(ai-assisted)")
+
+
+def is_ai_assisted_review(state: ReviewState) -> bool:
+    """Report AI-assisted attribution in page verification or saved history."""
+    return any(
+        is_ai_assisted_reviewer(entry["reviewer"])
+        for records in (state["pages"], state["history"])
+        for entry in records
+    )
+
+
 def new_review(draft: ReviewDraft) -> ReviewState:
     """Start an unverified review while preserving the draft's source identity."""
     return {
@@ -147,44 +166,78 @@ def update_page(
     return result
 
 
-def validate_completion(state: ReviewState) -> dict[str, list[ReviewEvidence]]:
-    """Enforce the original completion rules and return exact source evidence."""
-    if not all(p["verified"] and p["reviewer"].strip() for p in state["pages"]):
-        raise ValueError("Verify and save every page before completing the report.")
+_UNVERIFIED_PAGES = "Verify and save every page before completing the report."
+
+
+def _page_offsets(pages: list[ReviewPage]) -> list[int]:
     offsets, offset = [], 0
-    for page in state["pages"]:
+    for page in pages:
         offsets.append(offset)
         offset += len(page["text"]) + 2
-    evidence: dict[str, list[ReviewEvidence]] = {}
-    for name in FIELDS:
-        a = state["annotations"][name]
-        status = a["status"]
-        if status not in STATUSES or status in ("pending", "manual_review_required"):
-            raise ValueError(f"{name}: resolve the field or leave the report in progress.")
-        if status == "supported" and not a["value"].strip():
-            raise ValueError(f"{name}: a supported field needs a value.")
-        if status in ("not_documented", "negated", "conflicting") and a["value"].strip():
-            raise ValueError(f"{name}: this status must not select a value.")
-        if status != "not_documented" and not a["quote"].strip():
-            raise ValueError(f"{name}: paste exact supporting text.")
-        if status in ("conflicting", "uncertain") and not a["notes"].strip():
-            raise ValueError(f"{name}: explain the conflict or uncertainty in notes.")
-        evidence[name] = []
-        if a["quote"]:
-            if not 1 <= a["page"] <= len(state["pages"]):
-                raise ValueError(f"{name}: invalid evidence page.")
-            text = state["pages"][a["page"] - 1]["text"]
-            if text.count(a["quote"]) != 1:
-                raise ValueError(
-                    f"{name}: quote must match once on its page. Include more context."
-                )
-            start = offsets[a["page"] - 1] + text.index(a["quote"])
-            evidence[name] = [
-                {
-                    "text": a["quote"],
-                    "start_offset": start,
-                    "end_offset": start + len(a["quote"]),
-                    "page": a["page"],
-                }
-            ]
-    return evidence
+    return offsets
+
+
+def _field_evidence(
+    field: str,
+    annotation: ReviewAnnotation,
+    pages: list[ReviewPage],
+    offsets: list[int],
+) -> list[ReviewEvidence]:
+    """Validate one original decision and locate its exact supporting quote."""
+    status = annotation["status"]
+    if status not in STATUSES or status in ("pending", "manual_review_required"):
+        raise ValueError(f"{field}: resolve the field or leave the report in progress.")
+    if status == "supported" and not annotation["value"].strip():
+        raise ValueError(f"{field}: a supported field needs a value.")
+    if status in ("not_documented", "negated", "conflicting") and annotation["value"].strip():
+        raise ValueError(f"{field}: this status must not select a value.")
+    quote = annotation["quote"]
+    if status != "not_documented" and not quote.strip():
+        raise ValueError(f"{field}: paste exact supporting text.")
+    if status in ("conflicting", "uncertain") and not annotation["notes"].strip():
+        raise ValueError(f"{field}: explain the conflict or uncertainty in notes.")
+    if not quote:
+        return []
+
+    page_number = annotation["page"]
+    if not 1 <= page_number <= len(pages):
+        raise ValueError(f"{field}: invalid evidence page.")
+    text = pages[page_number - 1]["text"]
+    if text.count(quote) != 1:
+        raise ValueError(f"{field}: quote must match once on its page. Include more context.")
+    start = offsets[page_number - 1] + text.index(quote)
+    return [
+        {
+            "text": quote,
+            "start_offset": start,
+            "end_offset": start + len(quote),
+            "page": page_number,
+        }
+    ]
+
+
+def completion_issues(state: ReviewState) -> dict[str, str]:
+    """Report the page and field blockers using the original completion rules."""
+    pages = state["pages"]
+    offsets = _page_offsets(pages)
+    issues: dict[str, str] = {}
+    if not all(page["verified"] and page["reviewer"].strip() for page in pages):
+        issues["pages"] = _UNVERIFIED_PAGES
+    for field in FIELDS:
+        try:
+            _field_evidence(field, state["annotations"][field], pages, offsets)
+        except ValueError as error:
+            issues[field] = str(error).removeprefix(f"{field}: ").capitalize()
+    return issues
+
+
+def validate_completion(state: ReviewState) -> dict[str, list[ReviewEvidence]]:
+    """Enforce the original completion rules and return exact source evidence."""
+    pages = state["pages"]
+    if not all(page["verified"] and page["reviewer"].strip() for page in pages):
+        raise ValueError(_UNVERIFIED_PAGES)
+    offsets = _page_offsets(pages)
+    return {
+        field: _field_evidence(field, state["annotations"][field], pages, offsets)
+        for field in FIELDS
+    }

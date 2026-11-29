@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +26,7 @@ from oncoextract.review.dataset_review import (
     ReviewDraft,
     ReviewState,
     new_review,
+    reviewer_identity,
     update_page,
     validate_completion,
 )
@@ -106,6 +109,17 @@ def _report_filename(report_id: str) -> str:
     return f"{report_id}.json"
 
 
+def _independent_root(settings: Settings) -> Path:
+    return settings.review_dir / "independent"
+
+
+def _reviewer_lane(reviewer: str) -> str:
+    identity = reviewer_identity(reviewer)
+    if not identity:
+        raise ReviewError("Enter a reviewer name to open an independent review.")
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
 def _validate_state(state: object, report_id: str) -> None:
     try:
         known = _REVIEW_ADAPTER.validate_python(state, strict=True)
@@ -150,30 +164,47 @@ def _read_review(path: Path, report_id: str) -> LoadedReview | None:
     return LoadedReview(cast(ReviewState, state), hashlib.sha256(data).hexdigest())
 
 
+def _review_json(state: ReviewState) -> str:
+    try:
+        return json.dumps(state, indent=2)
+    except (TypeError, ValueError, RecursionError):
+        raise ReviewError("The review includes data that cannot be stored as JSON.") from None
+
+
 def _replace_review(path: Path, state: ReviewState) -> None:
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
+            newline="\n",
             dir=path.parent,
             prefix=".review-",
             suffix=".tmp",
             delete=False,
         ) as stream:
             temporary = Path(stream.name)
-            try:
-                json.dump(state, stream, indent=2)
-            except (TypeError, ValueError, RecursionError):
-                raise ReviewError(
-                    "The review includes data that cannot be stored as JSON."
-                ) from None
+            stream.write(_review_json(state))
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _review_lock(path: Path) -> Iterator[None]:
+    """Use the same revision lock for saves and adjudication reads."""
+    lock_name = hashlib.sha256(path.name.encode("utf-8")).hexdigest()
+    lock_path = path.with_name(f".review-{lock_name}.lock")
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if lock_path.is_symlink() or lock_path.resolve() != lock_path:
+        raise ReviewError("The review lock cannot be a symbolic link.")
+    with FileLock(
+        lock_path, timeout=5, mode=0o600, fallback_to_soft=False, preserve_lock_file=True
+    ):
+        yield
 
 
 def _save_to_path(
@@ -193,15 +224,8 @@ def _save_to_path(
     report_id = state.get("report_id", "")
     _report_filename(report_id)
     _validate_state(state, report_id)
-    lock_name = hashlib.sha256(path.name.encode("utf-8")).hexdigest()
-    lock_path = path.with_name(f".review-{lock_name}.lock")
     try:
-        path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        if lock_path.is_symlink() or lock_path.resolve() != lock_path:
-            raise ReviewError("The review lock cannot be a symbolic link.")
-        with FileLock(
-            lock_path, timeout=5, mode=0o600, fallback_to_soft=False, preserve_lock_file=True
-        ):
+        with _review_lock(path):
             current = _read_review(path, report_id)
             if current is None and baseline_path is not None:
                 current = _read_review(baseline_path, report_id)
@@ -258,16 +282,29 @@ def _save_to_path(
 class ReviewService:
     """Load read-only sources and update working reviews without lost revisions."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, reviewer: str | None = None) -> None:
         self.settings = settings
+        self.reviewer = " ".join(reviewer.split()) if reviewer is not None else None
+        self.review_directory = (
+            settings.review_dir
+            if self.reviewer is None
+            else _independent_root(settings) / _reviewer_lane(self.reviewer)
+        )
+
+    def review_roots(self) -> tuple[Path, ...]:
+        """List snapshot roots in precedence order for this review lane."""
+        if self.reviewer is not None:
+            return (self.review_directory,)
+        return (self.review_directory, self.settings.legacy_review_dir)
 
     def load(self, report_id: str) -> LoadedReview | None:
-        """Load the working review, falling back to the original review."""
+        """Load the working review, with an original fallback for shared reviews."""
         filename = _report_filename(report_id)
-        active = _read_review(self.settings.review_dir / filename, report_id)
-        if active is not None:
-            return active
-        return self.load_legacy(report_id)
+        for root in self.review_roots():
+            active = _read_review(root / filename, report_id)
+            if active is not None:
+                return active
+        return None
 
     def load_legacy(self, report_id: str) -> LoadedReview | None:
         """Load the original snapshot to check inherited review provenance."""
@@ -277,11 +314,7 @@ class ReviewService:
     def status_index(self) -> tuple[dict[str, str], int]:
         """Return statuses from saved reviews and the count of unreadable records."""
         try:
-            review_ids = {
-                path.stem
-                for root in (self.settings.legacy_review_dir, self.settings.review_dir)
-                for path in root.glob("*.json")
-            }
+            review_ids = {path.stem for root in self.review_roots() for path in root.glob("*.json")}
         except OSError:
             raise ReviewError("The review directories could not be listed.") from None
         statuses: dict[str, str] = {}
@@ -353,6 +386,11 @@ class ReviewService:
             )
         return ReviewEdit(state, loaded.sha256)
 
+    @staticmethod
+    def bind_saved(state: ReviewState) -> ReviewEdit:
+        """Bind an editor to its saved bytes even after a concurrent change."""
+        return ReviewEdit(state, hashlib.sha256(_review_json(state).encode("utf-8")).hexdigest())
+
     def load_pdf(self, draft: MachineDraft) -> SourcePDF:
         """Read the configured source PDF and check the digest before rendering."""
         try:
@@ -377,6 +415,15 @@ class ReviewService:
         except (ImportError, OSError, RuntimeError, ValueError, IndexError):
             raise ReviewError("The selected PDF page could not be rendered.") from None
 
+    def _write_destination(self, report_id: str) -> Path:
+        target = self.review_directory / _report_filename(report_id)
+        if target.is_symlink() or target.resolve() != target:
+            raise ReviewError("The writable review cannot be a symbolic link.")
+        try:
+            return self.settings.assert_write_path(target, within=self.review_directory)
+        except ValueError as error:
+            raise ReviewError(str(error)) from None
+
     def save(
         self,
         state: ReviewState,
@@ -388,14 +435,22 @@ class ReviewService:
     ) -> ReviewState:
         """Validate and replace a working review while holding its revision lock."""
         report_id = state.get("report_id", "")
-        _report_filename(report_id)
-        try:
-            target = self.settings.review_destination(report_id)
-        except ValueError as error:
-            raise ReviewError(str(error)) from None
+        target = self._write_destination(report_id)
+        baseline = self.settings.legacy_review_dir / target.name if self.reviewer is None else None
+        if self.reviewer is not None:
+            owner = reviewer_identity(self.reviewer)
+            if reviewer_identity(reviewer) != owner:
+                raise ReviewError("Save using the name that opened this independent review.")
+            _validate_state(state, report_id)
+            if any(
+                entry["reviewer"] and reviewer_identity(entry["reviewer"]) != owner
+                for records in (state["pages"], state["history"])
+                for entry in records
+            ):
+                raise ReviewError("An independent review must contain only its owner's decisions.")
         return _save_to_path(
             target,
-            self.settings.legacy_review_dir / target.name,
+            baseline,
             state,
             expected_revision,
             reviewer,

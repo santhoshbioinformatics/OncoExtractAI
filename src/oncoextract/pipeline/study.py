@@ -30,7 +30,11 @@ from oncoextract.evaluation.study_metrics import (
 from oncoextract.extraction.workflow import ExtractionPipelineError, run_extraction_pipeline
 from oncoextract.io.artifacts import write_text_once
 from oncoextract.models.ml_model import MODEL_METHODS, MLModelError, PathologyMLExtractor
-from oncoextract.review.dataset_review import ReviewState, validate_completion
+from oncoextract.review.dataset_review import (
+    ReviewState,
+    is_ai_assisted_review,
+    validate_completion,
+)
 from oncoextract.review.service import ReviewError, ReviewService
 from oncoextract.schemas import CORE_VARIABLES, CancerType, CoreVariableName, ModelMethod
 
@@ -39,7 +43,6 @@ Progress = Callable[[int, int, str], None]
 Digest = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 Identifier = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
-_AI_REVIEWER = "sandy (ai-assisted)"
 _PACKAGES = ("joblib", "numpy", "pydantic", "scikit-learn", "scipy", "xgboost")
 _IMPLEMENTATION_FILES = (
     "evaluation/evaluation.py",
@@ -151,14 +154,6 @@ def _load_approvals(path: Path | None) -> _Approvals:
         ) from None
 
 
-def _has_ai_attribution(state: ReviewState) -> bool:
-    return any(
-        item["reviewer"].strip().casefold() == _AI_REVIEWER
-        for records in (state["history"], state["pages"])
-        for item in records
-    )
-
-
 def _load_human_reports(approved: _Approvals, settings: Settings) -> list[_ReviewedReport]:
     service = ReviewService(settings)
     reports: list[_ReviewedReport] = []
@@ -182,7 +177,9 @@ def _load_human_reports(approved: _Approvals, settings: Settings) -> list[_Revie
                 "and update the approval manifest before continuing."
             )
         state = snapshot.state
-        if _has_ai_attribution(state) or (legacy is not None and _has_ai_attribution(legacy.state)):
+        if is_ai_assisted_review(state) or (
+            legacy is not None and is_ai_assisted_review(legacy.state)
+        ):
             raise StudyError("The approval manifest includes an AI-assisted or mixed review.")
         if legacy is not None and state["source_sha256"] != legacy.state["source_sha256"]:
             raise StudyError("An approved working review and its legacy source disagree.")

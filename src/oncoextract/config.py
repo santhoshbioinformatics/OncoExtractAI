@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     demo_data_dir: Path = Field(default_factory=lambda data: _from_workspace(data, "data"))
     draft_output_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "drafts"))
     review_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "reviews"))
+    adjudication_dir: Path = Field(
+        default_factory=lambda data: _from_work_root(data, "adjudications")
+    )
     model_output_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "models"))
     dataset_output_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "datasets"))
     pipeline_cache_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "cache"))
@@ -81,6 +84,7 @@ class Settings(BaseSettings):
         "demo_data_dir",
         "draft_output_dir",
         "review_dir",
+        "adjudication_dir",
         "model_output_dir",
         "dataset_output_dir",
         "pipeline_cache_dir",
@@ -162,6 +166,7 @@ class Settings(BaseSettings):
         path = self.assert_unprotected(target)
         working = (
             self.review_dir,
+            self.adjudication_dir,
             self.draft_output_dir,
             self.model_output_dir,
             self.dataset_output_dir,
