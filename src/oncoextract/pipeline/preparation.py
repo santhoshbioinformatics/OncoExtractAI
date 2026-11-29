@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import pymupdf
 from pydantic import BaseModel, Field, StrictBool, ValidationError
@@ -32,6 +33,8 @@ from oncoextract.ocr.pdf_processor import (
     validate_pdf_upload,
 )
 from oncoextract.pipeline.cache import ReceiptError, stage_artifact, stage_key
+from oncoextract.review.queue import draft_needs_attention, record_draft_attention
+from oncoextract.review.service import MachineDraft, ReviewError
 from oncoextract.schemas import CORE_VARIABLES, ExtractionResult, VariableExtraction
 
 PreparationStage = Literal["ocr", "extract", "draft"]
@@ -39,6 +42,7 @@ _OCR_VERSION = 1
 _EXTRACTION_VERSION = 1
 _DRAFT_VERSION = 1
 _OCR_DPI = 300
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -149,6 +153,7 @@ def _annotation(name: str, result: VariableExtraction | None) -> dict[str, objec
 class _Preparation:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.draft_attention: dict[Path, bool] = {}
         self.service = OCRService(
             tesseract_command=settings.tesseract_command, timeout=settings.ocr_timeout_seconds
         )
@@ -333,9 +338,11 @@ class _Preparation:
         }
         content = json.dumps(payload, indent=2, ensure_ascii=False)
         try:
-            return not write_text_once(target, content)
+            created = write_text_once(target, content)
         except FileExistsError as error:
             raise PreparationError("draft_output_conflict") from error
+        self.draft_attention[target] = draft_needs_attention(cast(MachineDraft, payload))
+        return not created
 
     def prepare(self, stage: PreparationStage, report: _AuditReport) -> bool:
         source, data = _read_source(self.settings, report.path)
@@ -386,6 +393,11 @@ def run_preparation(
             failures[outcome] += 1
         if progress is not None:
             progress(number, len(reports), outcome)
+
+    try:
+        record_draft_attention(settings, preparation.draft_attention)
+    except ReviewError:
+        _LOGGER.warning("draft_attention_index_unavailable")
 
     return PreparationSummary(
         stage, len(reports), processed, cached, failures.total(), dict(failures)

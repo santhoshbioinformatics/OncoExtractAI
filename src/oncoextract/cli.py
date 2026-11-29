@@ -118,6 +118,29 @@ def draft() -> None:
     _run_preparation("draft")
 
 
+@app.command("index")
+def index_queue() -> None:
+    """Build attention metadata for installed drafts without changing them."""
+    from oncoextract.review.queue import refresh_attention_index
+    from oncoextract.review.service import ReviewService
+
+    configure_logging()
+    try:
+        result = refresh_attention_index(ReviewService(get_settings()))
+    except (OSError, RuntimeError, ValueError) as error:
+        logger.error(
+            "review_index_failed",
+            extra={
+                "error_type": type(error).__name__,
+                "hint": "Check the configured draft folders and writable pipeline cache.",
+            },
+        )
+        raise typer.Exit(1) from None
+    typer.echo(json.dumps(asdict(result), sort_keys=True))
+    if result.unreadable:
+        raise typer.Exit(1)
+
+
 @app.command()
 def train(labels: LabelManifest = None) -> None:
     """Train the three model families on the approved training split."""
