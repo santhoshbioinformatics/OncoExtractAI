@@ -69,3 +69,7 @@ The reviewer container uses a dedicated dependency lock constrained to the proje
 ## 2026-11-29 · Keep reviewer controls usable on Streamlit 1.53.1
 
 The reviewer checks Streamlit widget signatures for features that were added after 1.53.1. The older runtime uses radio buttons for navigation, a toggle to load the evidence reference on demand, and visible text for PDF labels and alert headings. The documented and locked project environment remains on Streamlit 1.67.0.
+
+## 2026-11-29 · Publish reproducible synthetic results and retain MIT
+
+The README scores come from fresh seed-13 demo weights evaluated on the bundled fixtures. The results show denominators and identify the scores as in-sample. Publish held-out human results after an operator-approved, case-grouped study has run. The maintainer chose to retain the existing MIT software license. External inputs and artifacts follow their applicable use terms.

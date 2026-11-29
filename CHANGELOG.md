@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 2026-11-29 · Phase 5 product documentation
+
+- Add product quickstarts, an architecture diagram, and reproducible synthetic results to the README.
+- Publish the reviewer guide, contribution instructions, and model and data card. Retain the MIT license.
+
 ### 2026-11-29 · Reviewer compatibility fix
 
 - Keep review and adjudication usable on Streamlit 1.53.1 with native fallbacks for navigation, PDF labels, alerts, and the verified-text panel.

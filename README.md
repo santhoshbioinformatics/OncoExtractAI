@@ -1,254 +1,143 @@
-# OncoExtractSI
+# OncoExtractAI-QA
 
-OncoExtractSI is a local, evidence-grounded review assistant for abstracting four variables from lung pathology text: histologic diagnosis, tumor size, pathological T category, and pathological N category. Its three local supervised models pair TF-IDF text features with logistic regression, Linear SVM, or XGBoost. Each classifier supplies its own predictions. Shared evidence validation checks exact source support, abstention, documentation issues, and manual-review needs; standalone rule-based extraction models have been removed.
+OncoExtractAI-QA is a local research pipeline and Streamlit review workspace for lung pathology reports from TCGA lung adenocarcinoma (LUAD) and lung squamous cell carcinoma (LUSC). It extracts **histologic diagnosis, tumor size, pathological T category, and pathological N category**. Reviewers verify the source text, resolve each field against the report, and can adjudicate two independent reviews before exporting final labels.
 
-> **Research prototype — not for diagnosis, treatment, staging decisions, or clinical use.** The bundled demonstration reports are wholly synthetic and contain no real patient data. Evaluation results derived from them must be labeled **Illustrative synthetic results**.
+**Research use only.** The project has no clinical validation. It records pT and pN categories explicitly documented in the report and never derives them from tumor dimensions, node counts, or other findings.
 
-## Quick start
+## Quickstart
 
-Use Python 3.13 and local Tesseract OCR. On macOS, install Tesseract and
-XGBoost's OpenMP runtime with `brew install tesseract libomp`. On Ubuntu,
-install Tesseract with `sudo apt install tesseract-ocr`.
+Use Python 3.13 and local Tesseract OCR with English language data. On macOS, run `brew install tesseract libomp` to install Tesseract and the XGBoost OpenMP runtime. On Ubuntu, run `sudo apt install tesseract-ocr tesseract-ocr-eng`.
 
-```bash
+```sh
 make setup
+```
+
+For a cloud-synced checkout, `make setup VENV=/absolute/path/to/venv` keeps the environment on local disk. Pass the same `VENV` to later Make commands and use that environment's `bin/` in place of `.venv/bin/` below.
+
+### Review prepared reports
+
+Create a local `.env` if it is missing. This file is gitignored.
+
+```sh
+[ -e .env ] || cp .env.example .env
+```
+
+Set your approved source roots and private working directory in `.env`. The defaults discover compatible legacy inputs already present in the checkout. [Configuration guide](configs/README.md)
+
+```sh
+.venv/bin/oncoextract index
 make run-app
 ```
 
-After setup, activate the environment and run `pre-commit install` to enable
-local lint, formatting, type checking, and secret scanning before commits.
+Indexing is optional and lets the queue filter by draft attention flags. Open `http://127.0.0.1:8501`. The reviewer can open existing or newly prepared drafts. An empty queue prompts you to prepare drafts with the pipeline.
 
-The persistent reviewer opens at http://127.0.0.1:8501. It discovers prepared
-reports from the configured draft directories. For batch preparation, set the
-PDF and audit-manifest paths, then run `make run-pipeline`.
-[Local configuration](configs/README.md) · [Reviewer guide](docs/HUMAN_DATASET_REVIEW.md) · [Pipeline guide](docs/PIPELINE.md)
+For a containerized reviewer, configure the five input mounts, then start the service. Existing inputs are mounted read-only and new review work lives in the named `review-work` volume. [Container guide](docs/QUALITY.md#run-the-reviewer-in-docker)
 
-Use `.venv/bin/oncoextract index` to populate attention flags for installed
-drafts. The review workspace supports independent reviewer lanes, side-by-side
-adjudication, and a downloadable export of finalized human labels.
-
-To run the interactive synthetic research demo:
-
-```bash
-.venv/bin/python scripts/train_ml_model.py
-.venv/bin/python -m streamlit run app.py --server.address=127.0.0.1 --server.port=8503
+```sh
+docker compose config --quiet
+docker compose up --build -d
 ```
 
-The training script creates new artifacts under the configured model output
-directory. Existing artifacts in `models/` are discovered automatically. On
-macOS, use `make setup VENV=/absolute/path/to/venv` to keep the environment
-outside a cloud-synced checkout, and use the same `VENV` value for subsequent
-Make targets.
+### Try the synthetic research demo
 
-Authentication is intentionally disabled for the current local research prototype.
-Run it only on a trusted machine or protected network; do not expose the Streamlit
-server directly to the public internet. Add organization-managed authentication
-before deployment or use with approved non-synthetic text.
+This separate entry point offers example reports, a three-model comparison, evidence validation, session-only review, and JSON/CSV export. Train fresh fixture weights in a temporary directory so the demo uses those weights for its evaluation.
 
-## Interactive demo workflow
-
-Completed reviews retain field-level provenance: extraction method and a hash-based
-implementation version, the SHA-256 source report digest, extraction/review timestamps,
-session-entered reviewer identity, original and corrected values, exact evidence offsets,
-and the review reason. Authentication is currently disabled, so reviewer identities are
-explicitly labeled unverified in the interface and exports.
-
-1. Add a bundled synthetic report, approved text, or an approved document. Limits are
-   PDF 25 MB/100 pages, TXT 500 KB, DOCX 10 MB, and JPG/PNG 15 MB/40 megapixels.
-2. For PDFs, verify every page in the split OCR & text review. Native PDF text is preferred;
-   poor pages fall back to local Tesseract OCR. Abstraction remains locked until every page is accepted.
-3. Work through the filterable review queue by status, priority, method, and session-only assignment.
-4. Select logistic regression, Linear SVM, or XGBoost and run extraction on the accepted authoritative text. Use Comparison to run all three models.
-5. Review exception fields first in the split-screen report and decision workspace.
-6. Accept, correct, reject, or flag each field; drafts autosave within the current session.
-7. Complete the review, then export the full session or one reviewed case as JSON or CSV.
-
-PDF bytes, rendered page images, extracted text, and reviewer corrections are kept only
-in Streamlit session memory. The app does not infer metadata from filenames and does not
-send OCR content to a remote service. Clear or discard a document when finished, close the
-browser session on a shared workstation, and do not commit document artifacts.
-
-The PDF reviewer opens the first poor or review-recommended page, shows page-level status,
-and advances after each acceptance. Blank or separator pages can be explicitly excluded.
-The final acceptance continues directly to abstraction. Advanced local OCR controls include
-installed Tesseract languages, automatic orientation, layout modes for automatic,
-multi-column, uniform-block, or sparse text, manual 90-degree rotation, and adjustable
-preview resolution. OCR retries preserve reviewer corrections but require the affected text
-to be verified again. The displayed percentage is a heuristic **text quality score**, not a
-calibrated OCR confidence estimate.
-
-The empty workspace offers a one-click synthetic example and describes the next useful
-action at each stage. In Human Review, keyboard shortcuts support `A` accept, `C`
-correct, `F` flag, `J`/`K` next or previous field, `E` evidence focus, and
-`Cmd/Ctrl + Enter` complete review. Letter shortcuts are suppressed while typing.
-
-Synthetic evaluation and **Model details — demo/unvalidated** are kept under the separate
-**Research tools** sidebar section so they do not compete with daily review. Because
-authentication is disabled, that section is only organizational in the local prototype;
-enforce authenticated role-based access before deployment.
-
-The three models are currently trained only on the eight bundled synthetic reports. They are demo/unvalidated supervised classifiers, not clinically validated models. Deterministic evidence validation and QA checks are designed to abstain or request manual review when the report cannot support a reliable value. A human reviewer remains responsible for every accepted abstraction.
-
-## Clinical and evidence guardrails
-
-- `pN0`, `pNX`, and `not_documented` are distinct states. `pN0` requires an explicitly documented category; `pNX` is retained as the explicit value while its status is `cannot_be_assigned`; `not_documented` means no pN value is present.
-- The extractor must never calculate or infer pT or pN from tumor measurements, node counts, or other findings. It may return a category only when that category is explicitly stated in the report.
-- Evidence must be an exact substring of the submitted report. Character offsets use a zero-based, end-exclusive interval: `report_text[start_offset:end_offset]`.
-- A revised or amended result takes precedence only when the report explicitly says that it supersedes the earlier result.
-- Missing, contradictory, provisional, or insufficient evidence leads to abstention or manual review rather than a fabricated conclusion.
-- Confidence values, evidence, clinical conclusions, and evaluation results must never be invented or presented as calibrated unless their method is documented and validated.
-
-Supported documentation statuses are `supported`, `not_documented`, `cannot_be_assigned`, `negated`, `uncertain`, `conflicting`, `superseded`, `unsupported`, and `manual_review_required`.
-
-## Synthetic acceptance set
-
-[`data/synthetic_reports.json`](data/synthetic_reports.json) contains eight visibly watermarked reports. Every report has `is_synthetic: true`, a `SYN-` identifier, no patient name or medical-record number, and one primary QA scenario.
-
-| Report | Scenario |
-| --- | --- |
-| `SYN-LUAD-001` | Complete, supported abstraction |
-| `SYN-LUSC-002` | No nodes submitted; pN cannot be assigned |
-| `SYN-LUAD-003` | pN truly not documented |
-| `SYN-LUSC-004` | Explicit pNX retained as `pNX` |
-| `SYN-LUAD-005` | Explicit addendum superseding preliminary size and pT |
-| `SYN-LUSC-006` | Unresolved conflicting size, pT, and pN |
-| `SYN-LUAD-007` | Uncertain diagnosis/size and provisional pT |
-| `SYN-LUSC-008` | Explicitly negated malignancy |
-
-The reports are a small functional acceptance set, not a representative clinical cohort and not evidence of real-world performance. Their pT labels are synthetic statements reviewed for internal clinical plausibility; the software copies explicitly stated categories and does not derive them from size. The fixture terminology follows the [CAP lung resection protocol](https://documents.cap.org/protocols/cp-thorax-lung-resection-20-4101.pdf) and [IASLC eighth-edition staging summary](https://www.iaslc.org/research-education/publications-resources-guidelines/summary-8th-edition-tnm-classification).
-
-Reference annotations live in [`data/sample_gold_annotations.csv`](data/sample_gold_annotations.csv). They contain exactly four unique rows per report. Every populated evidence span has exact offsets; `not_documented` rows intentionally abstain without an evidence span. Validate the JSON, CSV shape, scenario coverage, synthetic watermark, pN distinctions, and every populated evidence slice with:
-
-```bash
-python scripts/validate_demo_data.py
+```sh
+(
+  demo_root="$(mktemp -d)"
+  export ONCOEXTRACT_WORK_ROOT="$demo_root/work"
+  export ONCOEXTRACT_DEMO_DATA_DIR="$PWD/data"
+  export ONCOEXTRACT_MODEL_DIR="$demo_root/model-input"
+  export ONCOEXTRACT_MODEL_OUTPUT_DIR="$demo_root/models"
+  export ONCOEXTRACT_SEED=13
+  .venv/bin/python scripts/train_ml_model.py &&
+    .venv/bin/python -m streamlit run app.py --server.address=127.0.0.1 --server.port=8503
+)
 ```
 
-## Evaluation
-
-Run the human-reviewed study with `.venv/bin/oncoextract evaluate --labels <manifest>`.
-It requires an approved set of complete human reviews. The CLI holds out entire
-cases and writes the three-model report and metrics to the configured evaluation
-directory. The [pipeline guide](docs/PIPELINE.md) describes approvals and exports.
-
-### Interactive demo checks
-
-The dashboard compares logistic regression, Linear SVM, and XGBoost against the same synthetic reference annotations. These eight handcrafted reports (32 fields) are also used for model training, so the displayed scores are in-sample checks useful for regression testing and workflow demonstration only. They are not held-out validation results. They are not estimates of clinical accuracy, should not be generalized beyond these fixtures, and should always display the label **Illustrative synthetic results** with their denominators.
-
-The same page reports session-based reviewer-efficiency measures after reviews are
-completed: median review time per report, field acceptance and correction rates,
-reviewer disagreement actions, clarification returns, and reviews completed without
-editing. Timing begins with the first changed reviewer decision and ends at completion.
-These workflow measures are descriptive and are not clinical-performance claims.
-
-The primary research metric is the unsupported extraction rate:
-
-```text
-non-abstained returned values without valid exact evidence
----------------------------------------------------------
-              all non-abstained returned values
-```
-
-Secondary checks should report exact value match, documentation-status accuracy, exact evidence-and-offset validity, appropriate abstention, coverage, and manual-review referral with transparent numerators and denominators. Do not interpret schema validity or referral volume alone as clinical correctness.
-
-Rates with a zero denominator are displayed and exported as `N/A`, never as a fabricated 0%. Referral precision and sensitivity use the report-level gold review label (`any` field marked for review) and are reported separately from raw referral volume.
+Open `http://127.0.0.1:8503`. Select a synthetic example to try extraction and review. To reproduce the results below, open **Research tools → Evaluation → Run synthetic evaluation**. The CSV download includes the raw counts and metric definitions.
 
 ## Architecture
 
-```text
-review_dataset.py              Persistent reviewer launcher
-app.py                         Interactive research demo launcher
-apps/review_app/               Persistent review UI
-apps/demo_app/                 Research demo and session workflow
-src/oncoextract/config.py      Typed settings for inputs and working paths
-src/oncoextract/schemas.py     Extraction, evidence, QA, and review schemas
-src/oncoextract/io/            Input normalization and upload handling
-src/oncoextract/ocr/           PDF rendering, native extraction, and Tesseract OCR
-src/oncoextract/extraction/    Evidence validation, extraction workflow, and QA
-src/oncoextract/models/        TF-IDF + logistic regression, Linear SVM, and XGBoost
-src/oncoextract/evaluation/    Evaluation and safe JSON/CSV exports
-src/oncoextract/review/        Legacy review records, demo workflow, and evidence display
-src/oncoextract/utils/         Synthetic fixture and reference-annotation loading
-data/synthetic_reports.json    Synthetic demonstration reports
-data/sample_gold_annotations.csv
-models/                        Read-only location for existing trusted joblib artifacts
-scripts/validate_demo_data.py  Fixture and annotation integrity check
-scripts/train_ml_model.py      Train/save all three local ML models
-tests/                         Unit tests
-outputs/                       Existing artifacts, ignored by version control
+```mermaid
+flowchart TD
+    accTitle: OncoExtractAI-QA architecture
+    accDescr: PDF preparation feeds the reviewer. Approved human reviews feed a case-grouped model study. Synthetic fixtures feed the separate demo.
+    pdfs["Source PDFs"] --> ocr["OCR + native text"]
+    audit["Audit manifest"] --> ocr
+    ocr --> extract["Evidence-checked extraction"]
+    extract --> drafts["Machine drafts"]
+    drafts --> reviewer["Streamlit reviewer"]
+    pdfs --> reviewer
+    legacy["Legacy reviews"] --> service["Review service"]
+    reviewer <--> service
+    service --> work["Revisioned working reviews"]
+    work --> adjudicate["Adjudication + label export"]
+    work --> approve["Operator-approved human snapshots"]
+    adjudicate --> approve
+    approve --> study["Case-grouped train + compare"]
+    study --> results["Metrics + status confusion matrices"]
+    fixtures["Bundled synthetic fixtures"] --> demo["Separate Streamlit research demo"]
 ```
 
-UI, extraction logic, evidence validation, QA detection, review state, evaluation, and export are separated by module. Structured extraction output is validated before display; deterministic evidence validation is an additional gate rather than a substitute for human review.
+`src/oncoextract/` contains typed configuration, input handling, OCR, extraction, models, evaluation, pipeline orchestration, and the review service. `apps/review_app/` and `apps/demo_app/` are the two Streamlit interfaces. The top-level launchers and legacy Python imports remain available.
 
-### Three supervised models — demo/unvalidated
+## Pipeline
 
-The three model paths in [`src/oncoextract/models/ml_model.py`](src/oncoextract/models/ml_model.py) are local supervised classifiers trained on the eight bundled synthetic reports:
+Configure the audit manifest, PDF roots, and a trusted logistic-regression model before preparing drafts. The Typer commands report batch progress and reuse cached results when their inputs match. Failed reports can be retried without regenerating successful work. [Pipeline guide](docs/PIPELINE.md)
 
-| Method ID | Model | Artifact filename |
-| --- | --- | --- |
-| `ml` | TF-IDF + logistic regression | `pathology_ml_extractor.joblib` |
-| `svm` | TF-IDF + Linear SVM | `pathology_svm_extractor.joblib` |
-| `xgboost` | TF-IDF + XGBoost | `pathology_xgboost_extractor.joblib` |
+| Command | Output |
+| --- | --- |
+| `.venv/bin/oncoextract ocr` | Native text and local OCR for flagged PDF pages, with page offsets |
+| `.venv/bin/oncoextract extract` | Unverified model suggestions with evidence and QA metadata |
+| `.venv/bin/oncoextract draft` | Review-compatible drafts in the working draft directory |
+| `.venv/bin/oncoextract index` | Attention flags for the reviewer queue |
+| `.venv/bin/oncoextract train --labels /private/path/approved-reviews.json` | Three supervised models trained on the same case split |
+| `.venv/bin/oncoextract compare --labels /private/path/approved-reviews.json` | Held-out aggregates for the three models |
+| `.venv/bin/oncoextract evaluate --labels /private/path/approved-reviews.json` | Per-field precision, recall, F1, documentation-status confusion matrices, and run provenance |
+| `.venv/bin/oncoextract export --labels /private/path/approved-reviews.json` | An aggregate evaluation bundle |
 
-Each model learns a separate classifier for each of the four fields from report text and gold annotations. Character n-gram TF-IDF supplies the input features. The `ml` identifier remains assigned to logistic regression for audit compatibility.
+`make run-pipeline` runs `draft` and computes prerequisites as needed. A model study requires completed, operator-approved human snapshots with matching digests. The CLI groups reports by case for the seeded holdout. It rejects AI-assisted or mixed-attribution labels, including `Sandy (AI-assisted)` in verification or revision history.
 
-1. The selected classifier predicts a known field value or documentation-state label.
-2. Literal-evidence helpers locate support for that prediction in the original report. They do not supply an alternative answer when a classifier prediction fails.
-3. Unanchored predictions are withheld. Previously unseen measurements and labels may require manual review because these are closed-set classifiers, not sequence-labeling extractors.
-4. Exact-evidence validation and documentation QA run for every model. They retain source offsets, flag conflicts or uncertainty, and refuse invented pT/pN categories.
-5. Linear SVM decision margins are not calibrated probabilities. Model scores must not be interpreted as validated clinical confidence.
+## Review workflow
 
-Train three new models from the bundled synthetic gold set:
+1. Enter your reviewer name and choose the **Shared** lane for the common record or **Independent** for a separate review that can be adjudicated.
+2. Filter the queue by cohort, status, or attention flag. Open a report, compare each PDF page with its transcription, and mark each page verified.
+3. In **Annotate fields**, set each field's status and enter the value, evidence quote, and notes required by that status. Follow the inline guidance before marking the report complete. `pN0`, explicit `pNX`, and `not_documented` represent distinct states.
+4. Check the saved revision after editing. If another session saved first, the reviewer warns about the stale revision and keeps pending edits on screen until you reload.
+5. In **Adjudication**, compare two completed independent reviews, choose the authoritative transcription and field answers, then export the finalized human labels.
 
-```bash
-.venv/bin/python scripts/train_ml_model.py
-```
+The reviewer opens a selected report on demand and writes working revisions atomically. Older review JSON remains readable. Exporting finalized labels does not grant study approval. [Reviewer guide](docs/REVIEWER_GUIDE.md)
 
-To train one model, use `--method ml`, `--method svm`, or `--method xgboost`.
-Choose a fresh output directory for another run.
+## Results
 
-```bash
-ONCOEXTRACT_MODEL_OUTPUT_DIR="$HOME/.local/share/oncoextract/next-model-run" \
-  .venv/bin/python scripts/train_ml_model.py --method svm
-```
+**Illustrative synthetic results.** The three models were trained and scored on the same eight bundled fixture reports (32 annotated fields) with seed `13`. These scores describe only that in-sample check.
 
-Application use never trains models automatically. Missing, incompatible, or outdated artifacts fail safely and direct the developer to retrain. The bundled evaluation uses the training fixtures and must remain labeled **Illustrative synthetic results**; it provides no estimate of generalization or clinical performance.
+| Model | Precision | Recall | F1 | Value coverage | Unsupported returns |
+| --- | --- | --- | --- | --- | --- |
+| Logistic regression | 100% (23/23) | 100% (23/23) | 1.00 | 71.9% (23/32) | 0% (0/23) |
+| Linear SVM | 100% (23/23) | 100% (23/23) | 1.00 | 71.9% (23/32) | 0% (0/23) |
+| XGBoost | 100% (23/23) | 100% (23/23) | 1.00 | 71.9% (23/32) | 0% (0/23) |
 
-## Verification
+The repository contains no reportable held-out human evaluation. The Phase 0 audit found zero eligible completed human-only labels in the installed legacy set. Synthetic scores do not measure clinical accuracy, generalization, or reviewer efficiency. [Model and data card](docs/MODEL_DATA_CARD.md) · [Phase 0 audit](docs/AUDIT.md)
 
-Run the checks supported by this repository from its root:
+## Privacy and limitations
 
-```bash
+- Use synthetic fixtures or report data approved for the research workflow. Keep PDFs, report text, source reviews, machine drafts, and trusted model artifacts in private, read-only input locations. New reviews, caches, models, and exports belong in the configured private working directories.
+- Treat report text, quotes, rendered pages, identifiers, approval manifests, model artifacts, and downloaded exports as sensitive. Keep them out of Git, logs, screenshots, and issue reports. The reviewer runs on loopback by default. Reviewer names are self-entered. The app has no built-in authentication or role-based access.
+- OCR and evidence matching depend on text quality, document layout, and phrasing. The closed-set classifiers cannot reliably supply values absent from their training labels. Evidence validation can withhold unsupported predictions. A human is responsible for accepting each field.
+- The demo keeps case text and review state in session memory. The persistent reviewer saves reviewed text and decisions to disk. Both use local OCR. Use only trusted Joblib artifacts.
+
+## Verification and contributing
+
+```sh
 .venv/bin/python scripts/validate_demo_data.py
 make lint
 make coverage
 ```
 
-The [quality and container guide](docs/QUALITY.md) covers the legacy schema test,
-GitHub Actions, and the Docker Compose deployment.
+GitHub Actions runs lint, type checking, and tests on pushes and pull requests. The suite enforces 80% package coverage. When installed legacy reviews are available, it checks each JSON schema on a temporary copy. [Quality guide](docs/QUALITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Design decisions](docs/DECISIONS.md)
 
-Then start Streamlit and manually verify report entry, each of the three models, the three-model comparison, evidence navigation, documentation issues, review actions, audit history, and JSON/CSV downloads at desktop and mobile widths. Confirm the model details page labels every model as demo/unvalidated while it is trained only on synthetic examples. Do not report a command or visual check as passing unless it was actually run.
+## License
 
-## Privacy and scope
-
-- Use only the bundled synthetic fixtures or reports explicitly approved for the local research workflow.
-- Do not commit or redistribute raw clinical text, direct identifiers, TCGA participant barcodes, local exports, or review notes.
-- This prototype is not a HIPAA-compliant storage, access-control, or audit system. Review browser downloads and local output files before sharing them.
-- NGS, radiology, prognosis, treatment recommendations, EHR integration, patient-facing use, and automated clinical staging are out of scope.
-
-Local data paths and generated outputs are ignored by [`.gitignore`](.gitignore).
-The legacy GDC acquisition command exits by default. Its explicit
-`--allow-download` mode writes report text and heuristic draft suggestions to
-the configured external dataset output. Keep those outputs private. The
-three files listed in [`data/README.md`](data/README.md) are the bundled fixtures.
-
-## Limitations and next milestone
-
-- All three supervised models are trained on only eight synthetic reports and have no clinical validation.
-- Closed-set classifiers cannot reliably return values absent from their training labels; evidence checks withhold unanchored guesses and manual correction remains necessary.
-- Shared evidence-support checks remain sensitive to wording and section structure.
-- Synthetic evaluation reuses training reports and must not be interpreted as independent model validation.
-- The eight-report synthetic set has no independent annotator, adjudication, inter-rater reliability, or external validation.
-- Review state and exports are prototype-grade and require further security and provenance work before use with approved non-synthetic text.
-- No clinical performance, efficiency benefit, or safety claim has been established.
-
-The recommended next milestone is a blinded evaluation on a larger, independently annotated, approved dataset with two-reviewer adjudication, strict provenance, prespecified metrics, and measured reviewer time—while preserving the same evidence and abstention gates.
+Project code uses the [MIT License](LICENSE.md). Follow the approval and use terms for any external data or model artifacts you bring to the project. [Model and data card](docs/MODEL_DATA_CARD.md)
