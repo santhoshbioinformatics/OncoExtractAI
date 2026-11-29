@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import multiprocessing as mp
+import sys
 from copy import deepcopy
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pymupdf
@@ -60,8 +62,12 @@ def test_concurrent_revision_check_and_first_write(review_service: ReviewService
         for _ in range(2)
     ]
     try:
-        for worker in workers:
-            worker.start()
+        # A preceding Streamlit AppTest can leave its generated entry script as
+        # __main__. The children only need to import this module's worker.
+        with pytest.MonkeyPatch.context() as process_setup:
+            process_setup.setitem(sys.modules, "__main__", ModuleType("__main__"))
+            for worker in workers:
+                worker.start()
         assert sorted(results.get(timeout=20) for _ in workers) == ["saved", "stale"]
         for worker in workers:
             worker.join(timeout=5)
