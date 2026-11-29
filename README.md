@@ -6,36 +6,42 @@ OncoExtractSI is a local, evidence-grounded review assistant for abstracting fou
 
 ## Quick start
 
-Prerequisites: Python 3.10 or newer and local Tesseract OCR. On macOS install
-Tesseract with `brew install tesseract`; on Ubuntu use
-`sudo apt install tesseract-ocr`.
+Use Python 3.13 and local Tesseract OCR. On macOS, install Tesseract and
+XGBoost's OpenMP runtime with `brew install tesseract libomp`. On Ubuntu,
+install Tesseract with `sudo apt install tesseract-ocr`.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python scripts/train_ml_model.py
-python -m streamlit run app.py
+make setup
+make run-app
 ```
 
-On Windows PowerShell, activate the environment with `.venv\Scripts\Activate.ps1`.
+After setup, activate the environment and run `pre-commit install` to enable
+local lint, formatting, type checking, and secret scanning before commits.
 
-On this Mac, `.venv` links to `~/.venvs/oncoextractai-qa-py313`, outside
-cloud-synced Documents. Keep that external environment local so Python packages
-cannot be offloaded into cloud placeholders. The original environment is
-preserved under the ignored `venv/` backup directory. Existing activation and
-`.venv/bin/python` commands still work. VS Code defaults to the external
-interpreter directly and restricts environment discovery to that location.
-If VS Code retains stale state, select `~/.venvs/oncoextractai-qa-py313/bin/python`
-using **Python: Select Interpreter**, then reload the project window.
+The persistent reviewer opens at http://127.0.0.1:8501. It discovers prepared
+reports from the configured draft directories. For batch preparation, set the
+PDF and audit-manifest paths, then run `make run-pipeline`.
+[Local configuration](configs/README.md) · [Reviewer guide](docs/HUMAN_DATASET_REVIEW.md)
+
+To run the interactive synthetic research demo:
+
+```bash
+.venv/bin/python scripts/train_ml_model.py
+.venv/bin/python -m streamlit run app.py --server.address=127.0.0.1 --server.port=8503
+```
+
+The training script creates new artifacts under the configured model output
+directory. Existing artifacts in `models/` are discovered automatically. On
+macOS, use `make setup VENV=/absolute/path/to/venv` to keep the environment
+outside a cloud-synced checkout, and use the same `VENV` value for subsequent
+Make targets.
 
 Authentication is intentionally disabled for the current local research prototype.
 Run it only on a trusted machine or protected network; do not expose the Streamlit
 server directly to the public internet. Add organization-managed authentication
 before deployment or use with approved non-synthetic text.
 
-## Review workflow
+## Interactive demo workflow
 
 Completed reviews retain field-level provenance: extraction method and a hash-based
 implementation version, the SHA-256 source report digest, extraction/review timestamps,
@@ -138,42 +144,39 @@ Rates with a zero denominator are displayed and exported as `N/A`, never as a fa
 ## Architecture
 
 ```text
-app.py                         Streamlit workspace and review flow
-src/schemas.py                 Validated extraction, evidence, QA, and review models
-src/report_input.py            Input normalization, validation, and direct-identifier checks
-src/pdf_processor.py           PDF validation, native extraction, page rendering, and routing
-src/ocr_service.py             Local-only Tesseract OCR adapter
-src/text_normalizer.py         Conservative text cleanup and transformation provenance
-src/workflow.py                Extraction, evidence validation, and QA orchestration
-src/extractor.py               Shared literal-evidence and documentation support helpers
-src/ml_model.py                TF-IDF + logistic regression, Linear SVM, and XGBoost models
-src/evidence_validator.py      Exact substring and character-offset checks
-src/qa_detector.py             Documentation issue detection and review priority
-src/evaluation.py              Synthetic reference-set evaluation
-src/display.py                 Safe report rendering and evidence highlighting
-src/review_workflow.py         Review-state validation and append-only session audit events
-src/exporter.py                Reviewed JSON/CSV serialization and spreadsheet safety
-src/utils.py                   Synthetic fixture and gold-annotation loading
+review_dataset.py              Persistent reviewer launcher
+app.py                         Interactive research demo launcher
+apps/review_app/               Persistent review UI
+apps/demo_app/                 Research demo and session workflow
+src/oncoextract/config.py      Typed settings for inputs and working paths
+src/oncoextract/schemas.py     Extraction, evidence, QA, and review schemas
+src/oncoextract/io/            Input normalization and upload handling
+src/oncoextract/ocr/           PDF rendering, native extraction, and Tesseract OCR
+src/oncoextract/extraction/    Evidence validation, extraction workflow, and QA
+src/oncoextract/models/        TF-IDF + logistic regression, Linear SVM, and XGBoost
+src/oncoextract/evaluation/    Evaluation and safe JSON/CSV exports
+src/oncoextract/review/        Legacy review records, demo workflow, and evidence display
+src/oncoextract/utils/         Synthetic fixture and reference-annotation loading
 data/synthetic_reports.json    Synthetic demonstration reports
 data/sample_gold_annotations.csv
-models/                        Local trained joblib artifacts (retrainable)
+models/                        Read-only location for existing trusted joblib artifacts
 scripts/validate_demo_data.py  Fixture and annotation integrity check
 scripts/train_ml_model.py      Train/save all three local ML models
 tests/                         Unit tests
-outputs/                       Local generated artifacts; ignored by version control
+outputs/                       Existing artifacts, ignored by version control
 ```
 
 UI, extraction logic, evidence validation, QA detection, review state, evaluation, and export are separated by module. Structured extraction output is validated before display; deterministic evidence validation is an additional gate rather than a substitute for human review.
 
 ### Three supervised models — demo/unvalidated
 
-The three model paths in [`src/ml_model.py`](src/ml_model.py) are local supervised classifiers trained on the eight bundled synthetic reports:
+The three model paths in [`src/oncoextract/models/ml_model.py`](src/oncoextract/models/ml_model.py) are local supervised classifiers trained on the eight bundled synthetic reports:
 
-| Method ID | Model | Artifact |
+| Method ID | Model | Artifact filename |
 | --- | --- | --- |
-| `ml` | TF-IDF + logistic regression | `models/pathology_ml_extractor.joblib` |
-| `svm` | TF-IDF + Linear SVM | `models/pathology_svm_extractor.joblib` |
-| `xgboost` | TF-IDF + XGBoost | `models/pathology_xgboost_extractor.joblib` |
+| `ml` | TF-IDF + logistic regression | `pathology_ml_extractor.joblib` |
+| `svm` | TF-IDF + Linear SVM | `pathology_svm_extractor.joblib` |
+| `xgboost` | TF-IDF + XGBoost | `pathology_xgboost_extractor.joblib` |
 
 Each model learns a separate classifier for each of the four fields from report text and gold annotations. Character n-gram TF-IDF supplies the input features. The `ml` identifier remains assigned to logistic regression for audit compatibility.
 
@@ -183,16 +186,18 @@ Each model learns a separate classifier for each of the four fields from report 
 4. Exact-evidence validation and documentation QA run for every model. They retain source offsets, flag conflicts or uncertainty, and refuse invented pT/pN categories.
 5. Linear SVM decision margins are not calibrated probabilities. Model scores must not be interpreted as validated clinical confidence.
 
-Train or refresh all three models from the bundled synthetic gold set:
+Train three new models from the bundled synthetic gold set:
 
 ```bash
-python scripts/train_ml_model.py
+.venv/bin/python scripts/train_ml_model.py
 ```
 
-To train one model, use `--method ml`, `--method svm`, or `--method xgboost`. A custom artifact destination requires a single selected model, for example:
+To train one model, use `--method ml`, `--method svm`, or `--method xgboost`.
+Choose a fresh output directory for another run.
 
 ```bash
-python scripts/train_ml_model.py --method svm --output models/custom_svm.joblib
+ONCOEXTRACT_MODEL_OUTPUT_DIR="$HOME/.local/share/oncoextract/next-model-run" \
+  .venv/bin/python scripts/train_ml_model.py --method svm
 ```
 
 Application use never trains models automatically. Missing, incompatible, or outdated artifacts fail safely and direct the developer to retrain. The bundled evaluation uses the training fixtures and must remain labeled **Illustrative synthetic results**; it provides no estimate of generalization or clinical performance.
@@ -202,9 +207,9 @@ Application use never trains models automatically. Missing, incompatible, or out
 Run the checks supported by this repository from its root:
 
 ```bash
-python scripts/validate_demo_data.py
-python -m pytest -q
-python -m compileall -q app.py src scripts tests
+.venv/bin/python scripts/validate_demo_data.py
+make lint
+make test
 ```
 
 Then start Streamlit and manually verify report entry, each of the three models, the three-model comparison, evidence navigation, documentation issues, review actions, audit history, and JSON/CSV downloads at desktop and mobile widths. Confirm the model details page labels every model as demo/unvalidated while it is trained only on synthetic examples. Do not report a command or visual check as passing unless it was actually run.
@@ -216,8 +221,11 @@ Then start Streamlit and manually verify report entry, each of the three models,
 - This prototype is not a HIPAA-compliant storage, access-control, or audit system. Review browser downloads and local output files before sharing them.
 - NGS, radiology, prognosis, treatment recommendations, EHR integration, patient-facing use, and automated clinical staging are out of scope.
 
-Local raw/processed data paths and generated outputs are ignored by [`.gitignore`](.gitignore). No real-world dataset is bundled as an active application feature.
-The legacy `scripts/prepare_tcga_lung_reports.py` entry point now fails closed and cannot download, label, or load patient-derived reports. Only the three files named in [`data/README.md`](data/README.md) belong in a shared prototype package.
+Local data paths and generated outputs are ignored by [`.gitignore`](.gitignore).
+The legacy GDC acquisition command exits by default. Its explicit
+`--allow-download` mode writes report text and heuristic draft suggestions to
+the configured external dataset output. Keep those outputs private. The
+three files listed in [`data/README.md`](data/README.md) are the bundled fixtures.
 
 ## Limitations and next milestone
 

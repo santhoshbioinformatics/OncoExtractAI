@@ -1,6 +1,8 @@
 # Phase 0 repository audit
 
 Audit date 2026-11-29. Baseline `f978db0`, examined on `refactor/professional-product`.
+Source paths and line numbers below refer to that baseline. Use
+`git show f978db0:<path>` to inspect a file that moved during the refactor.
 
 ## Summary
 

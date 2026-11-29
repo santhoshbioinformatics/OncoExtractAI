@@ -15,3 +15,15 @@ Adjudication will need to capture independent reviewer identities and the adjudi
 ## 2026-11-29 · Keep Streamlit for the review app
 
 The existing Streamlit reviewer supports page verification, annotations, and exact evidence, and the demo provides keyboard and AppTest patterns. Retaining Streamlit reduces migration risk and lets the redesign focus on the data service, lazy I/O, and review ergonomics. A FastAPI and React frontend would offer more control over client-side editor state and shortcuts and would add a separately deployed API, frontend build, and another set of state and concurrency tests. Phase 3 will assess the existing UI against its workflow and accessibility goals before reconsidering that cost.
+
+## 2026-11-29 · Continue legacy reviews in a working directory
+
+The reviewer combines configured original drafts and newly prepared drafts. When a report appears in both sources, the original draft provides its existing source association. For each report, the app uses a saved working review if present and otherwise reads the original review. A first save carries forward the original revision and action history into the working review, using the same JSON fields and evidence offsets. The [configuration guide](../configs/README.md) documents the paths. The app continues to support one reviewer at a time until the concurrent review service is implemented.
+
+## 2026-11-29 · Organize package imports and lock the tested Python release
+
+Implementation modules live under `src/oncoextract/` and Streamlit code lives under `apps/`. Compatibility modules resolve old `src.*` imports to the canonical modules in the checkout. The root Streamlit launchers use the reorganized apps. Python 3.13 and a pip-tools lock reproduce the audited interpreter and the model library versions used to load existing Joblib artifacts. Runtime and development requirements are pinned separately. App tests generate their own synthetic weights in a temporary directory.
+
+## 2026-11-29 · Make legacy GDC acquisition explicit
+
+The GDC command exits before accessing files or the network unless an operator passes `--allow-download`. The enabled path writes to a dedicated working directory, labels report annotations as heuristic suggestions, and marks each suggestion ineligible for training. Batch preparation and synthetic model training create new artifacts without replacing existing files.
