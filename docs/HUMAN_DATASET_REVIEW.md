@@ -1,34 +1,53 @@
-
 # Human dataset review
 
-The local review application lists the prepared reports available under the configured draft directories, grouped by LUAD and LUSC. Machine suggestions are hidden by default. Every report requires a reviewer to mark it complete.
-
-## Open the reviewer
-
-From the project directory, after `make setup`:
+From the project directory:
 
 ```sh
-.venv/bin/python -m streamlit run review_dataset.py --server.address=127.0.0.1 --server.port=8502 --browser.gatherUsageStats=false
+make setup
+make run-app
 ```
 
-Open http://127.0.0.1:8502. `make run-app` starts the same reviewer on port 8501.
-Keep the configured drafts and PDFs available on local disk. Cloud placeholders
-can delay startup or report loading. [Local configuration](../configs/README.md)
+Open the reviewer at http://127.0.0.1:8501. Keep the configured drafts and PDFs available on local disk. [Local configuration](../configs/README.md)
 
-Enter your name, choose a cohort and report, and save before switching pages or reports. If another session saves the report first, the review service rejects the older submission. Copy your pending changes before reloading the latest saved revision.
+## Find a report
 
-## Review each report
+Enter your reviewer name in the sidebar. Select the **Shared** review lane to continue installed reviews or **Independent** to review under your own name for adjudication. Each independent lane starts with fresh field decisions.
 
-1. In **Verify page text**, compare the page image with extracted text. Correct transcription, column order, units, and decimal points. Check the verification box and save each page. Blank extraction does not imply a blank source page.
-2. In **Annotate fields**, fill diagnosis, tumor size, pT, and pN independently. Copy evidence from the reviewed text, choose its page, and include enough context for the quote to match once. Record conflicting alternatives in notes and quote their context. If evidence crosses pages, or the report remains ambiguous, save it as work in progress for adjudication.
-3. Use `not_documented` only after confirming absence across the entire report. Leave the value blank for absence, negation, or conflict. Do not infer staging or use cohort names as reference diagnoses.
-4. **Save work in progress** preserves incomplete decisions. **Mark report reviewed** requires every page verified, all fields resolved, and exact evidence for documented findings. Text corrections invalidate prior field decisions and require another annotation review.
-5. Use **Needs special attention** for empty or fallback OCR pages and reports whose machine draft failed validation.
+Filter the review queue by cohort, review status, and attention. Search by report ID. The progress bar counts completed reports in the active lane. The app opens the selected machine draft and loads its original PDF for page verification.
+
+Special attention identifies empty or fallback OCR pages and reports whose machine draft failed validation. Existing drafts without current attention metadata show an unknown state. To index those drafts on demand, keep them locally available and run:
+
+```sh
+.venv/bin/oncoextract index
+```
+
+This command scans the configured drafts and writes only compact attention metadata to the working cache. Reload the workspace to use the updated index.
+
+## Verify pages and annotate fields
+
+1. Compare the original page image with its editable transcription. Correct text, column order, units, and decimal points. Check the verification box after reviewing the entire page.
+2. Open the four field cards. Choose a status and enter a value where the status calls for one. Copy the exact quote from the reviewed text and identify its page. Include enough context for the quote to match once.
+3. Select `not_documented` only after checking the whole report for the finding. Leave the value blank for absent, negated, or conflicting findings. Record the reason for conflict or uncertainty in notes. Use pT and pN categories explicitly documented by the report.
+4. Check the inline validation messages before marking the report complete. Completion requires every page to be verified and every field to meet the existing field and evidence rules. A change to verified page text reopens affected decisions for review.
+
+Text and field edits autosave when committed by their widget. Move focus or press Enter for a single-line field. Use the saved-revision indicator to confirm the write. A stale submission retains its edits and asks you to reload the current revision. Copy any pending changes before reloading. Machine suggestions start hidden. Reviews with AI-assisted attribution display a banner.
+
+Use **Alt+Shift+Left** and **Alt+Shift+Right** to move between pages, **Alt+Shift+F** to open field annotation, and **Alt+Shift+P** to return to page verification. On macOS, use Option in place of Alt. Shortcuts pause while you edit text.
+
+## Adjudicate independent reviews
+
+1. Have two people complete the same report in their respective **Independent** review lanes.
+2. Select **Adjudication** in the workspace sidebar. Open **Compare reviews**, then select the report and two reviewers.
+3. Compare the field decisions, evidence, and notes. Select the authoritative page text and a source answer for each field. When transcriptions differ, use **Compare verified page text** to inspect the affected pages.
+4. Save the final labels. Every selected evidence quote must still match on the selected authoritative page. If it fails, resolve the source transcription or decision in its independent lane and reload the comparison.
+5. Open **Export labels**, choose one report or all finalized reports, and prepare the JSON download. The export includes final field values, statuses, evidence coordinates, and exact source-review provenance.
+
+Use two completed human reviews and a human adjudicator to finalize labels. AI-assisted reviews remain available for comparison. Final snapshots record the reviewer choices and the digests of the two source revisions.
+
+Reviewer names are entered in the local session. Confirm the reviewer identities and their independent work when approving snapshots for a study.
 
 ## Saved data
 
-New saves go to `ONCOEXTRACT_REVIEW_DIR/<report_id>.json`, which defaults to `~/.local/share/oncoextract/reviews/`. Reviews in `outputs/human_reviews/` are available as read-only source records. Your first save to the working directory uses the source record's revision and history. Files contain corrected page text, values and statuses, exact evidence offsets on completion, reviewer actions, timestamps, and revision numbers. The action history records who took each action and when.
+Shared edits go to `ONCOEXTRACT_REVIEW_DIR/<report_id>.json`. Its default is `~/.local/share/oncoextract/reviews/`. The original records in `outputs/human_reviews/` are read-only source snapshots. Your first shared save carries forward their revision and history. Independent snapshots live in subdirectories of the same working review directory. Final snapshots live in `ONCOEXTRACT_ADJUDICATION_DIR`.
 
-The progress indicator counts completed records in the current dataset, including legacy reviews with AI-assisted attribution. Download a completed report from its review screen. The study pipeline requires a separate human approval tied to the saved revision. Completion verifies workflow requirements and exact text matching. [Pipeline guide](PIPELINE.md)
-
-Use `outputs/dataset_preparation/review_index.md` as a read-only reference and enter decisions in the application.
+Keep review JSON and label exports private. Study runs require explicit human approval tied to an exact final snapshot. [Pipeline guide](PIPELINE.md)

@@ -17,6 +17,7 @@ Run the apps and scripts from the checkout root. Copy [`.env.example`](../.env.e
 | `ONCOEXTRACT_WORK_ROOT` | `~/.local/share/oncoextract/` | Parent of new working directories |
 | `ONCOEXTRACT_DRAFT_OUTPUT_DIR` | `<work root>/drafts/` | New prepared drafts and indexes |
 | `ONCOEXTRACT_REVIEW_DIR` | `<work root>/reviews/` | Writable review snapshots |
+| `ONCOEXTRACT_ADJUDICATION_DIR` | `<work root>/adjudications/` | Finalized human labels with source-review provenance |
 | `ONCOEXTRACT_MODEL_OUTPUT_DIR` | `<work root>/models/` | Newly trained artifacts. Also searched when a model is absent from the configured model source. |
 | `ONCOEXTRACT_DATASET_OUTPUT_DIR` | `<work root>/datasets/` | Output of explicit legacy GDC acquisition |
 | `ONCOEXTRACT_PIPELINE_CACHE_DIR` | `<work root>/cache/` | Private stage receipts and trained study artifacts |
@@ -26,6 +27,8 @@ Run the apps and scripts from the checkout root. Copy [`.env.example`](../.env.e
 Use a private, locally resident working directory. To use a separate external copy of existing sources, point the input settings at that copy. Writers reject paths inside the protected input locations, including the legacy workspace directories. Relative PDF references from old manifests resolve against the matching configured source root. Absolute PDF references must resolve within a configured PDF root.
 
 The review queue includes both existing and newly prepared drafts and prefers the existing draft if a report appears in both. The app loads the working review when present, then falls back to the source review. The first save to the working directory carries forward the revision and history from the source.
+
+Independent reviewer lanes live under `<review directory>/independent/`. Final snapshots use a separate configured directory. The optional `oncoextract index` command stores draft attention metadata under the pipeline cache.
 
 Batch preparation and training publish new artifacts in their respective working directories. Choose a fresh destination for a different batch or training run. To run the app with freshly generated weights, point the app's `ONCOEXTRACT_MODEL_DIR` at that run's output, or leave the configured source without an artifact of that model family. Load only trusted Joblib files.
 

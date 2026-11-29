@@ -23,6 +23,10 @@ reports from the configured draft directories. For batch preparation, set the
 PDF and audit-manifest paths, then run `make run-pipeline`.
 [Local configuration](configs/README.md) · [Reviewer guide](docs/HUMAN_DATASET_REVIEW.md) · [Pipeline guide](docs/PIPELINE.md)
 
+Use `.venv/bin/oncoextract index` to populate attention flags for installed
+drafts. The review workspace supports independent reviewer lanes, side-by-side
+adjudication, and a downloadable export of finalized human labels.
+
 To run the interactive synthetic research demo:
 
 ```bash

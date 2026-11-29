@@ -46,6 +46,8 @@ A model study requires an operator-approved manifest of completed review snapsho
 
 Use the working snapshot when available. The review service otherwise uses the existing source snapshot. The study checks the pinned bytes, completion rules, evidence, and attribution. It rejects `Sandy (AI-assisted)` attribution found anywhere in the relevant page verification or revision history, including mixed-authorship cases with a human final reviewer. Leave AI-assisted records available for review workflow and exclude them from the approval manifest.
 
+For a study of final adjudicated snapshots, point `ONCOEXTRACT_LEGACY_REVIEW_DIR` at the configured adjudication directory and `ONCOEXTRACT_REVIEW_DIR` at an empty working review directory for that invocation. Approve and hash the individual final snapshot files. The reviewer app's aggregate label download is a separate export of field decisions, coordinates, and provenance. [Adjudication workflow](HUMAN_DATASET_REVIEW.md#adjudicate-independent-reviews)
+
 ## Train, compare, evaluate, and export
 
 ```bash

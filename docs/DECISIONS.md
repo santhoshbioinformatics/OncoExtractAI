@@ -41,3 +41,19 @@ A saved review can document uncertainty with an exact quote and explanation even
 ## 2026-11-29 · Lock working review writes and bind forms to their rendered revision
 
 The review service validates the saved JSON while retaining unknown metadata. It obtains a per-report file lock before comparing the revision, source identity, and history, then flushes a temporary file and replaces the working snapshot atomically. A form keeps the revision and digest it displayed so a rerun cannot apply old widget values to a newer saved review. Original snapshots supply the initial history when creating a working review.
+
+## 2026-11-29 · Index queue metadata separately from report contents
+
+The Streamlit queue uses draft paths and cached review summaries. The workspace opens the selected draft and opens its original PDF when page verification needs it. The legacy preparation files provide no complete attention index. The `oncoextract index` command reads installed drafts on request and records their attention flags in the private working cache. Rows with missing or outdated attention information show an unknown state. New draft publications record their known flags as part of preparation.
+
+In a local benchmark with 250 synthetic drafts and 24 review records, initial queue discovery went from about 63 ms to 15 ms and draft payload reads went from 250 to zero before selection. These timings cover queue discovery on a local filesystem. PDF rendering and cloud file downloads were outside the measurement.
+
+## 2026-11-29 · Save on widget commit and preserve editing focus
+
+The editor saves committed widget changes and displays the resulting revision. A failed or stale write keeps pending edits in the session while the reviewer retries or reloads. Keyboard shortcuts use a scoped handler that leaves editing keys available in text and form controls.
+
+## 2026-11-29 · Keep shared review and independent adjudication workflows
+
+The shared review lane retains original snapshots and existing working reviews. An independent lane starts from the same machine draft with a fresh review for each named reviewer. It uses the same page verification, field statuses, evidence rules, and revision checks as shared review.
+
+Adjudication binds two completed independent snapshots to their exact digests. The adjudicator selects an authoritative transcription and a source answer for each field. The service recomputes evidence offsets against that transcription and stores the source revisions, reviewer choices, and adjudicator in a final snapshot. The first valid finalization publishes the final result. AI-assisted snapshots can be compared, and final human label export requires exclusively human attribution. Study use still requires explicit approval of the final snapshot bytes.

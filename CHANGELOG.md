@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 2026-11-29 · Phase 3 review workspace
+
+- Redesign the Streamlit workspace around a filterable queue, selected-report loading, and accessible page and field editors.
+- Add autosave, saved-revision feedback, per-field completion guidance, keyboard shortcuts, and AI-assisted review banners.
+- Support independent reviewer lanes, two-reviewer adjudication, and export of finalized labels.
+
 ### 2026-11-29 · Phase 2 pipeline and review backend
 
 - Add a Typer CLI with resumable OCR, extraction, and draft stages and structured progress.
