@@ -126,6 +126,42 @@ class TestEvidenceSupport(unittest.TestCase):
             normalized = {_normalize_value(field, match[1]) for match in _find_all_matches(report, PATTERNS[field])}
             self.assertIn(expected, normalized)
 
+    def test_multiplication_symbol_retains_the_first_tumour_measurement(self):
+        report = (
+            "FINAL DIAGNOSIS:\nInvasive adenocarcinoma, acinar pattern.\n"
+            "Tumour size: 3.20 × 2.10 × 0.80 cm.\n"
+            "Bronchial margin clearance: 1.0 cm."
+        )
+        field = "tumor_size"
+        matches = _find_all_matches(report, PATTERNS[field])
+        self.assertEqual({_normalize_value(field, match[1]) for match in matches}, {"3.20 cm"})
+        self.assertTrue(all(report[start:end] == evidence for evidence, _, start, end in matches))
+
+    def test_explicit_stage_retains_tnm_suffixes_and_source_casing(self):
+        report = (
+            "SYNOPTIC REPORT:\nPathological T category: PT1MI.\n"
+            "Pathological N category: pnX.\nClinical stage at presentation: cT1 cN0."
+        )
+        for field, value, documented in (
+            ("pathological_t_category", "pT1mi", "PT1MI"),
+            ("pathological_n_category", "pNX", "pnX"),
+        ):
+            with self.subTest(field=field):
+                matches = _find_all_matches(report, PATTERNS[field])
+                self.assertEqual({_normalize_value(field, match[1]) for match in matches}, {value})
+                self.assertTrue(any(report[start:end] == documented for _, _, start, end in matches))
+
+    def test_revised_nodal_stage_retains_the_replaced_category_as_historical(self):
+        report = (
+            "STAGING:\nPathological N category: pN0.\n"
+            "ADDENDUM:\nPathological N category was revised from pN0 to pN1 "
+            "after review of the nodal tissue."
+        )
+        field = "pathological_n_category"
+        current, historical = _resolve_current_matches(report, _find_all_matches(report, PATTERNS[field]))
+        self.assertEqual({value for _, value, _, _ in current}, {"pN1"})
+        self.assertEqual({value for _, value, _, _ in historical}, {"pN0"})
+
     def test_negation_span_contains_actual_denial(self):
         report = "No evidence of invasive squamous cell carcinoma is identified."
         value = "invasive squamous cell carcinoma"

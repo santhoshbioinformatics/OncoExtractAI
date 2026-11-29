@@ -16,7 +16,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from oncoextract.config import Settings
-from oncoextract.review.dataset_review import ReviewState, new_review
+from oncoextract.review.dataset_review import ReviewState, new_review, validate_completion
 from oncoextract.review.service import ReviewConflictError, ReviewError, ReviewService
 
 _SOURCE_DIGEST = hashlib.sha256(b"synthetic PDF bytes").hexdigest()
@@ -29,6 +29,8 @@ def review_service(tmp_path: Path) -> ReviewService:
             _env_file=None,
             workspace_root=tmp_path / "source",
             work_root=tmp_path / "work",
+            legacy_review_dir=tmp_path / "source" / "legacy",
+            review_dir=tmp_path / "work" / "reviews",
         )
     )
 
@@ -106,6 +108,45 @@ def test_atomic_replace_failure_keeps_saved_bytes_and_removes_temp(
     assert not list(target.parent.glob(".review-*.tmp"))
 
 
+def test_failed_fsync_on_first_save_cleans_up_and_allows_retry(
+    review_service: ReviewService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _new_state()
+    target = review_service.settings.review_destination("SYNTHETIC")
+
+    def fail_fsync(descriptor: int) -> None:
+        assert len(list(target.parent.glob(".review-*.tmp"))) == 1
+        raise OSError("synthetic sync failure")
+
+    with monkeypatch.context() as injected:
+        injected.setattr("oncoextract.review.service.os.fsync", fail_fsync)
+        with pytest.raises(ReviewError, match="could not be saved"):
+            review_service.save(state, 0, "Fixture reviewer", "First save")
+    assert review_service.load("SYNTHETIC") is None
+    assert not target.exists()
+    assert not list(target.parent.glob(".review-*.tmp"))
+
+    result = review_service.save(state, 0, "Fixture reviewer", "Retried first save")
+    assert result["revision"] == 1
+    assert len(result["history"]) == 1
+
+
+def test_replaced_bytes_with_the_same_revision_reject_a_stale_editor(
+    review_service: ReviewService,
+) -> None:
+    saved = review_service.save(_new_state(), 0, "Fixture reviewer", "First save")
+    bound = review_service.bind_saved(saved)
+    target = review_service.settings.review_destination("SYNTHETIC")
+    changed = json.loads(target.read_bytes())
+    changed["detached_fixture_metadata"] = "externally updated snapshot"
+    replacement = json.dumps(changed).encode()
+    target.write_bytes(replacement)
+
+    with pytest.raises(ReviewConflictError, match="changed in another session"):
+        review_service.save_page(bound, 0, "Edited transcription", True, "Fixture reviewer")
+    assert target.read_bytes() == replacement
+
+
 def test_legacy_overlay_retains_metadata_and_original_bytes(review_service: ReviewService) -> None:
     state = _new_state()
     state["revision"] = 3
@@ -161,6 +202,48 @@ def test_save_rejects_changed_history_and_source(review_service: ReviewService) 
     loaded = review_service.load("SYNTHETIC")
     assert loaded is not None
     assert loaded.state == state
+
+
+def test_load_rejects_invalid_snapshots_and_index_counts_unreadable_records(
+    review_service: ReviewService,
+) -> None:
+    directory = review_service.settings.legacy_review_dir
+    directory.mkdir(parents=True)
+    valid = _new_state()
+    (directory / "SYNTHETIC.json").write_text(json.dumps(valid))
+
+    changed_evidence = _new_state()
+    changed_evidence.update(report_id="BAD-EVIDENCE", status="reviewed")
+    changed_evidence["pages"][0].update(verified=True, reviewer="Fixture reviewer")
+    for annotation in changed_evidence["annotations"].values():
+        annotation["status"] = "not_documented"
+    changed_evidence["annotations"]["histologic_diagnosis"].update(
+        status="supported", value="Synthetic", quote="Synthetic"
+    )
+    changed_evidence["evidence"] = validate_completion(changed_evidence)
+    changed_evidence["evidence"]["histologic_diagnosis"][0]["end_offset"] += 1
+
+    invalid = {
+        "BAD-JSON": ("{synthetic-diagnostic", "not valid JSON"),
+        "WRONG-IDENTITY": (json.dumps(valid), "source identity"),
+        "BAD-TYPE": (
+            json.dumps({**valid, "report_id": "BAD-TYPE", "revision": False}),
+            "supported JSON schema",
+        ),
+        "BAD-STATUS": (
+            json.dumps({**valid, "report_id": "BAD-STATUS", "status": "closed"}),
+            "invalid status or revision",
+        ),
+        "BAD-EVIDENCE": (json.dumps(changed_evidence), "saved evidence does not match"),
+    }
+    for report_id, (payload, reason) in invalid.items():
+        (directory / f"{report_id}.json").write_text(payload)
+        with pytest.raises(ReviewError, match=reason) as error:
+            review_service.load(report_id)
+        assert report_id not in str(error.value)
+        assert "synthetic-diagnostic" not in str(error.value)
+
+    assert review_service.status_index() == ({"SYNTHETIC": "in_progress"}, len(invalid))
 
 
 def _review_app(

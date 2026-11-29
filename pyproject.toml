@@ -32,6 +32,7 @@ oncoextract = "oncoextract.cli:app"
 
 [project.optional-dependencies]
 dev = [
+    "coverage==7.17.5",
     "detect-secrets==1.5.0",
     "mypy==2.4.1",
     "pip-tools==7.7.0",
@@ -67,3 +68,12 @@ warn_unused_ignores = true
 [[tool.mypy.overrides]]
 module = ["joblib.*", "pandas.*", "requests.*", "sklearn.*"]
 ignore_missing_imports = true
+
+[tool.coverage.run]
+branch = true
+source = ["oncoextract"]
+
+[tool.coverage.report]
+fail_under = 80
+precision = 2
+show_missing = true

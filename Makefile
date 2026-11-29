@@ -4,7 +4,7 @@ PYTHON ?= $(VENV)/bin/python
 PATH := $(abspath $(VENV))/bin:$(PATH)
 export PATH
 
-.PHONY: setup lock lint type-check test run-app run-pipeline
+.PHONY: setup lock lint type-check test coverage run-app run-pipeline
 
 setup:
 	@test -x "$(PYTHON)" || "$(PYTHON_BOOTSTRAP)" -m venv "$(VENV)"
@@ -27,6 +27,10 @@ type-check:
 
 test:
 	"$(PYTHON)" -m pytest
+
+coverage:
+	"$(PYTHON)" -m coverage run -m pytest
+	"$(PYTHON)" -m coverage report
 
 run-app:
 	"$(PYTHON)" -m streamlit run review_dataset.py --server.address=127.0.0.1
