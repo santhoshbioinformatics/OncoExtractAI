@@ -163,9 +163,9 @@ def test_save_rejects_changed_history_and_source(review_service: ReviewService) 
     assert loaded.state == state
 
 
-def test_app_preserves_a_stale_form_until_explicit_reload(
+def _review_app(
     review_service: ReviewService, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> tuple[AppTest, Path]:
     settings = review_service.settings
     for name, path in {
         "WORKSPACE_ROOT": settings.workspace_root,
@@ -203,11 +203,17 @@ def test_app_preserves_a_stale_form_until_explicit_reload(
     app = AppTest.from_file(str(app_path), default_timeout=45).run()
     app.text_input(key="reviewer").set_value("First session").run()
     assert not app.exception
+    return app, draft_path
+
+
+def test_app_preserves_a_stale_form_until_explicit_reload(
+    review_service: ReviewService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, draft_path = _review_app(review_service, monkeypatch)
 
     other = review_service.open_review(review_service.load_draft(draft_path))
     review_service.save_page(other, 0, "Saved by second session", False, "Second session")
-    app.text_area[0].set_value("Unsaved first session edit")
-    app.button[0].click().run()
+    app.text_area[0].set_value("Unsaved first session edit").run()
     assert not app.exception
     assert any("changed in another session" in warning.value for warning in app.warning)
     assert app.text_area[0].value == "Unsaved first session edit"
@@ -219,3 +225,57 @@ def test_app_preserves_a_stale_form_until_explicit_reload(
     assert not app.exception
     assert not app.warning
     assert app.text_area[0].value == "Saved by second session"
+
+
+def test_app_autosaves_pages_and_fields_and_explains_completion(
+    review_service: ReviewService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _ = _review_app(review_service, monkeypatch)
+    app.text_area[0].set_value("Synthetic corrected verification page").run()
+    saved = review_service.load("SYNTHETIC")
+    assert saved is not None and saved.state["revision"] == 1
+    assert saved.state["pages"][0]["text"] == "Synthetic corrected verification page"
+    assert not saved.state["pages"][0]["verified"]
+    app.checkbox[0].check().run()
+    saved = review_service.load("SYNTHETIC")
+    assert saved is not None and saved.state["revision"] == 2
+    assert saved.state["pages"][0]["verified"]
+
+    app.segmented_control[0].set_value("Annotate fields").run()
+    complete = app.button(key="complete_report")
+    assert complete.disabled
+    assert any("Resolve the field" in note.value for note in app.caption)
+    field_statuses = [widget for widget in app.selectbox if widget.label == "Documentation status"]
+    assert len(field_statuses) == 4
+    field_statuses[0].select("supported").run()
+    assert any("needs a value" in note.value for note in app.warning)
+    for key in [item.key for item in app.selectbox if item.label == "Documentation status"]:
+        app.selectbox(key=key).select("not_documented").run()
+    saved = review_service.load("SYNTHETIC")
+    assert saved is not None and saved.state["revision"] == 7
+    assert not app.button(key="complete_report").disabled
+    pdf = review_service.settings.pdf_root / "fixture.pdf"
+    original = pdf.read_bytes()
+    pdf.write_bytes(original + b"\nSynthetic change")
+    app.button(key="complete_report").click().run()
+    assert any("Source PDF changed" in item.value for item in app.error)
+    saved = review_service.load("SYNTHETIC")
+    assert saved is not None and saved.state["revision"] == 7
+    assert saved.state["status"] == "in_progress"
+    pdf.write_bytes(original)
+    app.button(key="retry_review").click().run()
+    saved = review_service.load("SYNTHETIC")
+    assert saved is not None and saved.state["status"] == "reviewed"
+    assert any(item.value == "Review complete" for item in app.success)
+
+
+def test_app_identifies_ai_assistance_after_the_reviewer_name_changes(
+    review_service: ReviewService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _ = _review_app(review_service, monkeypatch)
+    actor = "  Sandy (AI-assisted)  "
+    app.text_input(key="reviewer").set_value(actor).run()
+    assert any("assisted review" in item.value for item in app.warning)
+    app.checkbox[0].check().run()
+    app.text_input(key="reviewer").set_value("Later human reviewer").run()
+    assert any("assisted review" in item.value for item in app.warning)
