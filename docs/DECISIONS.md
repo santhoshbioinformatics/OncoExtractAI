@@ -57,3 +57,11 @@ The editor saves committed widget changes and displays the resulting revision. A
 The shared review lane retains original snapshots and existing working reviews. An independent lane starts from the same machine draft with a fresh review for each named reviewer. It uses the same page verification, field statuses, evidence rules, and revision checks as shared review.
 
 Adjudication binds two completed independent snapshots to their exact digests. The adjudicator selects an authoritative transcription and a source answer for each field. The service recomputes evidence offsets against that transcription and stores the source revisions, reviewer choices, and adjudicator in a final snapshot. The first valid finalization publishes the final result. AI-assisted snapshots can be compared, and final human label export requires exclusively human attribution. Study use still requires explicit approval of the final snapshot bytes.
+
+## 2026-11-29 · Check the full package and keep corpus tests local
+
+The coverage gate measures the entire installable `oncoextract` package and counts branches. AppTest checks the Streamlit workflows through the normal app entry points. CI uses synthetic fixtures and a fresh checkout. The legacy schema test uses disposable copies of installed private snapshots so the project can check backward compatibility on the workstation.
+
+## 2026-11-29 · Mount container inputs read-only
+
+The reviewer container uses a dedicated dependency lock constrained to the project's main runtime lock. This keeps the app image small and keeps Python extraction and model training in the standard environment. Compose runs the reviewer as a non-root account, mounts existing input directories read-only, and keeps new review work in a named volume. Its host port is bound to loopback. An allowlist limits the build context to the reviewer application, package, and dependency metadata.

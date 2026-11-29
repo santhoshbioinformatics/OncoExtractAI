@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 2026-11-29 · Phase 4 quality and container deployment
+
+- Add targeted quality regressions, a legacy-schema check using temporary copies, and an 80% package coverage gate.
+- Add locked lint, type, and test checks on GitHub Actions for pushes and pull requests.
+- Add a non-root reviewer image and Compose setup with read-only input mounts and persistent review work storage.
+
 ### 2026-11-29 · Phase 3 review workspace
 
 - Redesign the Streamlit workspace around a filterable queue, selected-report loading, and accessible page and field editors.

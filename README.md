@@ -220,8 +220,11 @@ Run the checks supported by this repository from its root:
 ```bash
 .venv/bin/python scripts/validate_demo_data.py
 make lint
-make test
+make coverage
 ```
+
+The [quality and container guide](docs/QUALITY.md) covers the legacy schema test,
+GitHub Actions, and the Docker Compose deployment.
 
 Then start Streamlit and manually verify report entry, each of the three models, the three-model comparison, evidence navigation, documentation issues, review actions, audit history, and JSON/CSV downloads at desktop and mobile widths. Confirm the model details page labels every model as demo/unvalidated while it is trained only on synthetic examples. Do not report a command or visual check as passing unless it was actually run.
 
