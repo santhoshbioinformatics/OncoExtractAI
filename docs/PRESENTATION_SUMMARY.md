@@ -1,4 +1,4 @@
-# OncoExtractAI-QA — Presentation Summary
+# OncoExtractSI — Presentation Summary
 
 ## Slide 1 — Problem and scope
 
@@ -7,19 +7,21 @@
 - The prototype handles four fields: histologic diagnosis, tumor size, pT, and pN.
 - It is a local research and review assistant, not a diagnostic or clinical staging product.
 
-## Slide 2 — Evidence-first workflow
+## Slide 2 — Supervised extraction with safety validation
 
 ```text
 Approved text
-  → baseline or evidence-first extraction
+  → TF-IDF + logistic regression, Linear SVM, or XGBoost predictions
   → schema and exact-evidence validation
-  → documentation QA and review priority
+  → documentation QA, abstention, and review priority
   → human decision
   → audit event
   → reviewed JSON/CSV export
 ```
 
-- Evidence-first proposed values must point to exact report substrings.
+- Each classifier produces its own predictions; standalone rule-based extraction models are removed.
+- Shared checks validate predictions and their exact source support; they do not provide substitute answers.
+- Proposed values must point to exact report substrings.
 - Offsets are zero-based and end-exclusive.
 - Missing or unresolved evidence leads to abstention or manual review.
 
@@ -54,7 +56,8 @@ Every report is visibly watermarked, carries `is_synthetic: true`, and omits pat
 
 ## Slide 6 — Verification, not a performance claim
 
-- The acceptance set contains eight reports and 32 annotated fields.
+- The acceptance set contains eight reports and 32 annotated fields, also used to train all three models.
+- Displayed scores are in-sample synthetic checks, not held-out model validation.
 - Automated validation checks report/annotation uniqueness, status values, pN distinctions, CSV structure, and every populated evidence offset.
 - Tests cover input handling, extraction schemas, exact evidence, QA states, review actions, audit records, and export behavior.
 - Any dashboard or export must be labeled **Illustrative synthetic results** and show its denominator.
@@ -62,11 +65,14 @@ Every report is visibly watermarked, carries `is_synthetic: true`, and omits pat
 
 ## Slide 7 — Limitations and next milestone
 
-- Rule/regex extraction remains sensitive to wording and section layout.
+- Closed-set classifiers can miss previously unseen measurements or labels; unsupported predictions are withheld for manual review.
+- Shared evidence-support checks remain sensitive to wording and section layout.
+- All three supervised models are trained only on eight synthetic reports and are demo/unvalidated.
+- SVM decision margins are not calibrated probabilities.
 - The small synthetic set has no independent annotator or adjudication.
 - The prototype has no production authentication, clinical governance, or validated deployment boundary.
 - Next: a blinded, prespecified evaluation on a larger approved dataset with two-reviewer adjudication, exact evidence-offset scoring, and measured review workload.
 
 ## 30-second summary
 
-OncoExtractAI-QA is a synthetic-data research prototype for transparent lung pathology abstraction. It compares baseline and evidence-first extraction, requires exact source evidence for proposed values, preserves clinically important documentation states, abstains when the report cannot support an answer, and keeps human decisions traceable through audit-ready reviewed exports. Its current outputs are illustrative workflow checks—not clinical performance estimates.
+OncoExtractSI is a synthetic-data research prototype for transparent lung pathology abstraction. It compares TF-IDF classifiers using logistic regression, Linear SVM, and XGBoost, requires exact source evidence for each model’s own predictions, preserves clinically important documentation states, abstains when the report cannot support an answer, and keeps human decisions traceable through audit-ready reviewed exports. Its current outputs are illustrative workflow checks, not clinical performance estimates.

@@ -1,0 +1,7 @@
+# Direct dependencies for the Streamlit reviewer and its queue index command.
+filelock
+pydantic
+pydantic-settings
+PyMuPDF
+streamlit
+typer

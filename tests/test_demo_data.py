@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from copy import deepcopy
-import json
 
 import pytest
 

@@ -1,0 +1,43 @@
+# Changelog
+
+## Unreleased
+
+### 2026-11-29 · Phase 5 product documentation
+
+- Add product quickstarts, an architecture diagram, and reproducible synthetic results to the README.
+- Publish the reviewer guide, contribution instructions, and model and data card. Retain the MIT license.
+
+### 2026-11-29 · Reviewer compatibility fix
+
+- Keep review and adjudication usable on Streamlit 1.53.1 with native fallbacks for navigation, PDF labels, alerts, and the verified-text panel.
+
+### 2026-11-29 · Phase 4 quality and container deployment
+
+- Add targeted quality regressions, a legacy-schema check using temporary copies, and an 80% package coverage gate.
+- Add locked lint, type, and test checks on GitHub Actions for pushes and pull requests.
+- Add a non-root reviewer image and Compose setup with read-only input mounts and persistent review work storage.
+
+### 2026-11-29 · Phase 3 review workspace
+
+- Redesign the Streamlit workspace around a filterable queue, selected-report loading, and accessible page and field editors.
+- Add autosave, saved-revision feedback, per-field completion guidance, keyboard shortcuts, and AI-assisted review banners.
+- Support independent reviewer lanes, two-reviewer adjudication, and export of finalized labels.
+
+### 2026-11-29 · Phase 2 pipeline and review backend
+
+- Add a Typer CLI with resumable OCR, extraction, and draft stages and structured progress.
+- Train and compare three models on a seeded case split from explicitly approved human reviews. Save per-field metrics, confusion matrices, and aggregate exports.
+- Route persistent review access through a validating service with locked revision checks and atomic writes.
+
+### 2026-11-29 · Phase 1 structure and hygiene
+
+- Organize the apps and installable `oncoextract` package by responsibility. Keep the original Streamlit commands and source imports available.
+- Centralize source paths and working directories in typed settings. Continue legacy review revisions in writable overlays and publish new batch and model artifacts in separate working directories.
+- Pin runtime and development dependencies. Add Make targets, Ruff, mypy, and a pre-commit secret check. Use temporary synthetic models in app integration tests.
+- Add structured CLI logs, retire one-off app rewrites, and require explicit opt-in for legacy GDC acquisition. Mark its heuristic outputs as draft suggestions.
+
+### 2026-11-29 · Phase 0 audit
+
+- Inventory the persistent review app, research demo, pipeline scripts, source modules, dependencies, tests, and data boundaries.
+- Record the legacy review schema and completion rules, AI-assisted provenance findings, and the prioritized refactor.
+- Document the decisions for protected data paths, human-only evaluation, and retaining Streamlit.

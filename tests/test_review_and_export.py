@@ -21,7 +21,6 @@ from src.schemas import (
     VariableExtraction,
 )
 
-
 REVIEW_REPORT = (
     "Invasive adenocarcinoma; Tumor size: 3.2 cm; pT2a; pN0. "
     "Tumor size is approximately 4.0 cm due to fragmented specimen. "
@@ -66,6 +65,22 @@ def _result() -> ExtractionResult:
         review_priority="low",
         review_priority_reason="All fields are explicitly supported.",
     )
+
+
+@pytest.mark.parametrize("method", ["ml", "svm", "xgboost"])
+def test_each_ml_model_preserves_identity_in_review_audit_and_exports(method: str) -> None:
+    result = _result().model_copy(update={"method": method, "model_version": f"{method}-test-v3"})
+    decisions = initial_review_decisions(result)
+    for decision in decisions.values():
+        decision["action"] = "accepted"
+    snapshot, audit = create_review_snapshot(result, decisions, report_text=REVIEW_REPORT)
+    assert snapshot.method == method
+    assert all(record.method == method for record in audit)
+    assert all(record.model_version == f"{method}-test-v3" for record in audit)
+    reviewed_rows = list(csv.DictReader(io.StringIO(reviewed_results_csv([snapshot]))))
+    audit_rows = list(csv.DictReader(io.StringIO(audit_history_csv(audit))))
+    assert {row["method"] for row in reviewed_rows} == {method}
+    assert {row["method"] for row in audit_rows} == {method}
 
 
 def test_incomplete_review_and_unexplained_correction_are_rejected() -> None:
