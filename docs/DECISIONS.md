@@ -77,3 +77,11 @@ The README scores come from fresh seed-13 demo weights evaluated on the bundled 
 ## 2026-12-01 · Validate alternatives before constructing a conflict
 
 Conflict construction now applies the existing value-support validator to candidate evidence before selecting distinct alternatives. This prevents an unsupported mention from producing an invalid extraction object or displacing a supported repeated mention. A prediction with insufficient supported alternatives requires manual review. The field definitions, status meanings, and review completion rules are preserved.
+
+## 2026-12-01 · Add the company workspace in Streamlit
+
+The local product reuses the existing OCR, evidence checks, model inference, review validation, and export functions. Company authentication, subscription state, and extraction usage live in a separate SQLite service. Documents and results remain in the current Streamlit session. A configured manifest selects immutable model files by path and SHA-256.
+
+The maintainer chose Stripe test-mode integration and will add credentials later. Checkout, customer portal, and signed webhook reconciliation use Stripe test objects. Authenticated account state and authoritative Stripe subscription data determine access. A checkout return parameter triggers server-side reconciliation. Initial quotas are configurable defaults of 10 trial runs over 14 days, 250 Business runs per billing month, and 2,000 Enterprise runs per billing month. Stripe Price IDs supply the actual subscription prices.
+
+The product runs on localhost as a company demonstration. Model performance and manual-review requirements are visible in the workspace. Commercial deployment requires further identity, operational, and model validation work described in the product guide.

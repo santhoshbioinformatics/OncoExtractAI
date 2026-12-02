@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 2026-12-01 · Local company extraction product
+
+- Add an authenticated company workspace with three-model extraction, page verification, human answer review, and session-only document exports.
+- Add transactional company quotas and Stripe test-mode checkout, customer portal, and signed subscription webhooks.
+- Add configurable private account storage, trusted model manifests, local launch commands, and product setup instructions.
+- Bound expanded Word archive size and member count before parsing uploads.
+
 ### 2026-12-01 · Conflict evidence validation
 
 - Validate machine-predicted conflict candidates before pairing their evidence. Request manual review when fewer than two supported alternatives remain.

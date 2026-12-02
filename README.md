@@ -14,6 +14,16 @@ make setup
 
 For a cloud-synced checkout, `make setup VENV=/absolute/path/to/venv` keeps the environment on local disk. Pass the same `VENV` to later Make commands and use that environment's `bin/` in place of `.venv/bin/` below.
 
+### Company extraction workspace
+
+The company workspace provides account sign-in, document and evidence verification, three-model selection, human answer review, usage limits, and Stripe test subscriptions. Configure trusted model artifacts and local billing settings, then run:
+
+```sh
+make run-product
+```
+
+Open `http://127.0.0.1:8500` and create a company workspace. A local trial supports extraction while Stripe credentials are being configured. [Product and Stripe setup](docs/PRODUCT.md)
+
 ### Review prepared reports
 
 Create a local `.env` if it is missing. This file is gitignored.
