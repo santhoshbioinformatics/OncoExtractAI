@@ -1,6 +1,6 @@
-# Local company extraction product
+# Company extraction workspace
 
-The company workspace runs on localhost and supports account registration, model selection, document verification, extraction, human answer review, usage tracking, and Stripe test subscriptions. The existing reviewer and research demo remain available through their original commands.
+The company workspace runs locally or behind HTTPS. It supports account registration, model selection, document verification, human answer review, usage tracking, and Stripe test subscriptions. [Hosting guide](HOSTING.md)
 
 ## Configure and run
 
@@ -13,17 +13,17 @@ make setup
 make run-product
 ```
 
-Open http://127.0.0.1:8500. Choose **Create a workspace** to register a company owner. This local version provides one owner account per company workspace. Passwords are hashed with scrypt. Sessions expire after eight hours by default.
+Open http://127.0.0.1:8500 and select **Load sample report** or **Create account** to register a company owner. Each company workspace has one owner account. Passwords are hashed with scrypt. Sessions expire after eight hours by default.
 
-Account, billing, and extraction-usage metadata lives in `ONCOEXTRACT_PRODUCT_DB_PATH`, under the private product state directory. Reports, PDF images, extracted text, evidence, and reviewed answers stay in server memory for the current Streamlit session. Company sign-out and clearing a report discard session document state. Keep downloaded exports private.
+Account, billing, and extraction usage metadata lives in `ONCOEXTRACT_PRODUCT_DB_PATH`, under the private product state directory. Reports, PDF images, source text, and answers stay in session memory. The report is cleared on sign-out, on replacement, or after 30 minutes of inactivity. Keep downloaded exports private.
 
 ## Extract and review
 
 1. Upload a PDF, text, Word document, or image, or paste approved report text. A bundled synthetic example is available for demonstration.
-2. Verify the text. PDFs require every page to be accepted or explicitly excluded as blank. Editing a verified page requires verification again.
+2. Verify the text. For PDFs, use **Enlarge page** when you need a closer look. Accept each page or explicitly exclude it as blank. Verify the page again after editing it.
 3. Select **Logistic regression**, **Linear SVM**, or **XGBoost**, then run extraction. Each successful model run uses one extraction credit. Failed inference releases its reserved credit. Quotas include in-flight runs and are enforced in the account service.
-4. Inspect the four field values, documentation statuses, and exact evidence. The machine draft can be downloaded as JSON.
-5. Open **Verify or correct the extracted answers**. Choose a decision for every field. Choose **Correct** to apply edited values, statuses, evidence, or alternatives. Complete the review to download reviewed JSON or CSV.
+4. Inspect the four field values, documentation statuses, and exact evidence. Select a quote to locate it in the verified source. Download the machine draft as JSON when needed.
+5. Open **Review field** for each field. Choose **Correct** to apply edited values, statuses, evidence, or alternatives. Select **Complete answer review** to validate all four decisions and enable reviewed JSON and CSV downloads.
 
 Word uploads are limited to 10 MB compressed and 10 MB expanded, with at most 1,000 archive members. Oversized archives are rejected before parsing.
 
@@ -49,7 +49,7 @@ The application accepts Stripe test-mode keys and objects. Subscription state is
 
 ```sh
 stripe login
-stripe listen --forward-to http://127.0.0.1:8502/stripe/webhook
+stripe listen --forward-to http://127.0.0.1:8500/api/stripe/webhook
 ```
 
 Configure these local values:
@@ -62,15 +62,9 @@ ONCOEXTRACT_STRIPE_ENTERPRISE_PRICE_ID="your-enterprise-price-id"
 ONCOEXTRACT_PRODUCT_APP_URL="http://127.0.0.1:8500"
 ```
 
-Start the webhook receiver in another terminal, then restart the product app after updating credentials.
+Restart the product app after updating credentials. In **Usage & plans**, select a plan and open Stripe checkout. Use Stripe's documented test payment details. Returning to the app triggers authenticated subscription reconciliation. [Stripe testing guide](https://docs.stripe.com/testing) · [Customer portal API](https://docs.stripe.com/api/customer_portal/sessions/create)
 
-```sh
-make run-webhooks
-```
-
-In **Usage and subscription**, select a plan and open Stripe checkout. Use Stripe's documented test payment details for interactive testing. Returning to the app triggers authenticated subscription reconciliation. The customer portal supports the configured subscription-management features. [Stripe testing guide](https://docs.stripe.com/testing) · [Customer portal API](https://docs.stripe.com/api/customer_portal/sessions/create)
-
-The receiver listens on `127.0.0.1:8502`, serves `/health`, and accepts signed events at `/stripe/webhook`. Set `ONCOEXTRACT_PRODUCT_WEBHOOK_PORT` and the CLI forwarding URL together when changing its port. A listener signing secret differs from a Dashboard endpoint secret. Checkout and portal links are created server-side for the signed-in company.
+The browser app serves the signed webhook endpoint on the same origin. Use the signing secret from the Stripe CLI for local forwarding and the endpoint secret from the Stripe Dashboard for a hosted URL. The previous Streamlit company interface and its separate webhook receiver remain available with `make run-product-streamlit` and `make run-webhooks`.
 
 ## Checks and operating scope
 
@@ -81,6 +75,4 @@ make coverage
 
 Tests use synthetic reports, temporary databases and model artifacts, and mocked Stripe responses. They cover account separation, quotas, authentication, model integrity, payment reconciliation, and webhook signatures. A real Stripe sandbox checkout also requires your own credentials, configured prices, and event forwarding.
 
-Local validation on December 1, 2026 passed 330 tests with 86.21% branch-aware core coverage, Ruff, mypy, and secret scanning. Live Chromium and Streamlit agent API checks exercised company registration and actual model inference using synthetic reports. Browser checks also covered all three model options, JSON downloads, PDF page verification, blank-page exclusion, subscription screens, benchmark display, and sign-out. GitHub Actions has not run for these local commits. Five existing PyMuPDF/SWIG deprecation warnings remain in the test output.
-
-This localhost build is a commercial demonstration with local company-owner accounts. Before a company deployment, define supported research use and service terms, validate model performance, add verified organizational identity and account recovery, and establish encrypted transport, backups, retention, monitoring, and operational support. The local account registry and Streamlit sessions provide the behavior described here. The persistent dataset reviewer has its own private storage and review workflow. [Data and model card](MODEL_DATA_CARD.md)
+For company pilots, validate model performance for the intended reports, restrict access to approved users, and configure persistent storage, HTTPS, backups, and support. Use the sample-only policy for public demonstrations. [Hosting guide](HOSTING.md) · [Data and model card](MODEL_DATA_CARD.md)

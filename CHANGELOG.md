@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 2026-12-01 · Browser workbench and hosting
+
+- Add a responsive company workbench with drag-and-drop reports, staged source verification, evidence highlighting, reviewed exports, benchmarks, and plan management.
+- Serve the website and existing company services from a single ASGI app with session cookies, private in-memory drafts, version checks, and a signed Stripe test webhook endpoint.
+- Add a portable product container, a sample-only hosting policy, and instructions for HTTPS with a free hostname.
+- Remove two unused launcher aliases and a duplicate local skill link.
+
 ### 2026-12-01 · Local company extraction product
 
 - Add an authenticated company workspace with three-model extraction, page verification, human answer review, and session-only document exports.

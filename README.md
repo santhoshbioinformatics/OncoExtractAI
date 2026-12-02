@@ -1,6 +1,6 @@
 # OncoExtractAI-QA
 
-OncoExtractAI-QA is a local research pipeline and Streamlit review workspace for lung pathology reports from TCGA lung adenocarcinoma (LUAD) and lung squamous cell carcinoma (LUSC). It extracts **histologic diagnosis, tumor size, pathological T category, and pathological N category**. Reviewers verify the source text, resolve each field against the report, and can adjudicate two independent reviews before exporting final labels.
+OncoExtractAI-QA is a browser workbench, research pipeline, and dataset reviewer for lung pathology reports. It extracts **histologic diagnosis, tumor size, pathological T category, and pathological N category**. Research teams can verify the source, resolve each field against its evidence, and export the reviewed answers. The dataset reviewer supports independent annotation and adjudication for TCGA lung adenocarcinoma (LUAD) and lung squamous cell carcinoma (LUSC).
 
 **Research use only.** The project has no clinical validation. It records pT and pN categories explicitly documented in the report and never derives them from tumor dimensions, node counts, or other findings.
 
@@ -16,13 +16,15 @@ For a cloud-synced checkout, `make setup VENV=/absolute/path/to/venv` keeps the 
 
 ### Company extraction workspace
 
-The company workspace provides account sign-in, document and evidence verification, three-model selection, human answer review, usage limits, and Stripe test subscriptions. Configure trusted model artifacts and local billing settings, then run:
+Use the workbench to verify a document, choose Logistic regression, Linear SVM, or XGBoost, and review the extracted fields with their source evidence. Configure the trusted model manifest, then run:
 
 ```sh
 make run-product
 ```
 
-Open `http://127.0.0.1:8500` and create a company workspace. A local trial supports extraction while Stripe credentials are being configured. [Product and Stripe setup](docs/PRODUCT.md)
+Open `http://127.0.0.1:8500`, load the sample report, and create a company workspace when prompted. The trial includes 10 extraction runs by default. [Product and Stripe setup](docs/PRODUCT.md)
+
+The same app runs in Docker behind HTTPS. The hosting guide covers free hostnames, read-only model mounts, and a sample-only public demo. [Hosting guide](docs/HOSTING.md)
 
 ### Review prepared reports
 
@@ -88,9 +90,12 @@ flowchart TD
     approve --> study["Case-grouped train + compare"]
     study --> results["Metrics + status confusion matrices"]
     fixtures["Bundled synthetic fixtures"] --> demo["Separate Streamlit research demo"]
+    web["Company browser workbench"] <--> product["Company API · accounts, quotas, Stripe test billing"]
+    product --> ocr
+    product --> extract
 ```
 
-`src/oncoextract/` contains typed configuration, input handling, OCR, extraction, models, evaluation, pipeline orchestration, and the review service. `apps/review_app/` and `apps/demo_app/` are the two Streamlit interfaces. The top-level launchers and legacy Python imports remain available.
+`src/oncoextract/` contains configuration, input handling, OCR, extraction, models, evaluation, pipeline orchestration, and services. `apps/web_app/` contains the company API and website. `apps/review_app/` and `apps/demo_app/` are the research Streamlit interfaces. [Project and repository review](docs/PRODUCT_REVIEW.md)
 
 ## Pipeline
 
