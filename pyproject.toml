@@ -58,7 +58,7 @@ known-first-party = ["apps", "oncoextract", "src"]
 
 [tool.mypy]
 python_version = "3.13"
-files = ["src/oncoextract", "apps", "app.py", "review_dataset.py", "scripts"]
+files = ["src/oncoextract", "apps", "app.py", "product_app.py", "review_dataset.py", "scripts"]
 mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
 explicit_package_bases = true
 check_untyped_defs = true
