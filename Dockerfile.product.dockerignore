@@ -1,0 +1,12 @@
+# Keep private reports, artifacts, and credentials out of the build context.
+**
+!Dockerfile.product
+!requirements.txt
+!requirements-platform.txt
+!LICENSE.md
+!src/oncoextract/**/*.py
+!src/oncoextract/py.typed
+!data/synthetic_reports.json
+!apps/__init__.py
+!apps/web_app/**/*.py
+!apps/web_app/static/**
