@@ -132,6 +132,14 @@ def revision(draft):
     return {"id": draft["id"], "revision": draft["revision"]}
 
 
+@pytest.mark.parametrize("path", ("/", "/sign-in", "/register", "/workspace"))
+async def test_workspace_page_can_be_reloaded_directly(path):
+    page = await Browser(create_app(), "https://workspace.example.test").request("GET", path)
+    assert page.status == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert b'src="/static/workspace.js"' in page.body
+
+
 async def test_authentication_origin_and_private_draft_boundaries(tmp_path):
     origin = "https://workspace.example.test"
     app = create_app(configuration(tmp_path, product_app_url=origin))

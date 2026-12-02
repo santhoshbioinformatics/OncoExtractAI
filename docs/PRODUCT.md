@@ -13,7 +13,7 @@ make setup
 make run-product
 ```
 
-Open http://127.0.0.1:8500 and select **Load sample report** or **Create account** to register a company owner. Each company workspace has one owner account. Passwords are hashed with scrypt. Sessions expire after eight hours by default.
+Open http://127.0.0.1:8500. Sign in from the dedicated sign-in page or select **Create an account** to register. Both actions open the workbench, where **Load sample report** starts a demonstration. Sign out to return to the sign-in page. Each company workspace has one owner account. Passwords are hashed with scrypt. Sessions expire after eight hours by default.
 
 Account, billing, and extraction usage metadata lives in `ONCOEXTRACT_PRODUCT_DB_PATH`, under the private product state directory. Reports, PDF images, source text, and answers stay in session memory. The report is cleared on sign-out, on replacement, or after 30 minutes of inactivity. Keep downloaded exports private.
 

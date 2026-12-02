@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 2026-12-01 · Workspace sign-in
+
+- Open the product on a dedicated sign-in page. Sign-in and account creation open the workbench, and sign-out returns to sign-in.
+
 ### 2026-12-01 · Browser workbench and hosting
 
 - Add a responsive company workbench with drag-and-drop reports, staged source verification, evidence highlighting, reviewed exports, benchmarks, and plan management.

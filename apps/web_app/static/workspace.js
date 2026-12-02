@@ -43,6 +43,9 @@ const modelDetails = {
 const statusOptions = ["supported", "not_documented", "cannot_be_assigned", "negated", "uncertain", "conflicting", "superseded", "unsupported", "manual_review_required"];
 const decisions = [["", "Choose a decision"], ["accepted", "Accept"], ["corrected", "Correct"], ["rejected", "Reject"], ["flagged_for_review", "Flag for review"]];
 const views = {workbench: ["Workbench", "dashboard"], performance: ["Model performance", "chart"], billing: ["Usage & plans", "wallet"]};
+const signInPath = "/sign-in";
+const registrationPath = "/register";
+const workspacePath = "/workspace";
 const app = document.querySelector("#app");
 const dialog = document.querySelector("#dialog");
 const announcement = document.querySelector("#announcement");
@@ -50,7 +53,7 @@ const state = {
   session: {account: null}, draft: null, models: null, evaluation: null, billing: null,
   view: "workbench", input: "upload", file: null, pasted: "", approved: false,
   method: "xgboost", page: 1, highlight: "", notice: "", error: "", busy: "",
-  sourceEdits: new Map(), reviewEdits: new Map(), reviewOpen: new Set(), authAfter: null,
+  sourceEdits: new Map(), reviewEdits: new Map(), reviewOpen: new Set(),
 };
 
 class ApiError extends Error {
@@ -87,13 +90,13 @@ const initial = (name) => name.trim().split(/\s+/).slice(0, 2).map((part) => Arr
 function sidebar() {
   const {account, entitlement} = state.session;
   return `<aside class="sidebar">
-    <a class="brand" href="#workbench" data-nav="workbench" aria-label="OncoExtractAI workbench">${brand()}</a>
+    <a class="brand" href="${workspacePath}" data-nav="workbench" aria-label="OncoExtractAI workbench">${brand()}</a>
     <nav class="nav" aria-label="Workspace navigation"><span class="nav-label">Workspace</span>
       ${Object.entries(views).map(([key, [label, glyph]]) => `<button type="button" class="nav-item" data-nav="${key}" ${state.view === key ? 'aria-current="page"' : ""}>${icon(glyph)}${html(label)}</button>`).join("")}
     </nav>
     <div class="sidebar-foot">
-      ${entitlement ? `<div class="quota-mini"><strong>${html(titleCase(entitlement.plan))} usage</strong>${progress(entitlement.used, entitlement.limit, "Plan quota used")}<p>${number(entitlement.used)} of ${number(entitlement.limit)} extraction runs used</p></div>` : `<div class="quota-mini"><strong>Start a workspace</strong><p>Try a sample and review the extracted fields.</p>${button("Create account", "signup", {kind: "secondary", glyph: "plus"})}</div>`}
-      ${account ? `<div class="user-row"><span class="avatar" aria-hidden="true">${html(initial(account.company_name))}</span><div class="user-label"><strong>${html(account.company_name)}</strong><small>${html(account.email)}</small></div>${button("", "logout", {kind: "ghost icon-only", glyph: "logout", attrs: 'aria-label="Sign out" title="Sign out"', disabled: Boolean(state.busy)})}</div>` : ""}
+      ${entitlement ? `<div class="quota-mini"><strong>${html(titleCase(entitlement.plan))} usage</strong>${progress(entitlement.used, entitlement.limit, "Plan quota used")}<p>${number(entitlement.used)} of ${number(entitlement.limit)} extraction runs used</p></div>` : ""}
+      <div class="user-row"><span class="avatar" aria-hidden="true">${html(initial(account.company_name))}</span><div class="user-label"><strong>${html(account.company_name)}</strong><small>${html(account.email)}</small></div>${button("", "logout", {kind: "ghost icon-only", glyph: "logout", attrs: 'aria-label="Sign out" title="Sign out"', disabled: Boolean(state.busy)})}</div>
     </div>
   </aside>`;
 }
@@ -104,7 +107,7 @@ function topbar() {
   return `<header class="topbar"><div class="breadcrumb"><span>Workspace</span>${icon("chevron")}<strong>${html(label)}</strong></div>
     <span class="mobile-brand"><img src="/static/mark.svg" alt="" width="25" height="25">OncoExtractAI</span>
     <div class="top-actions">${pill(demo() ? "Sample-only workspace" : "Research workspace", "live")}
-    ${account ? `<span class="pill" title="${html(account.company_name)}">${html(account.company_name)}</span><button type="button" class="btn ghost icon-only mobile-signout" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button>` : button("Sign in", "login", {glyph: "lock"})}</div></header>`;
+    <span class="pill" title="${html(account.company_name)}">${html(account.company_name)}</span>${button("", "logout", {kind: "ghost icon-only mobile-signout", glyph: "logout", attrs: 'aria-label="Sign out" title="Sign out"', disabled: Boolean(state.busy)})}</div></header>`;
 }
 
 function hero() {
@@ -282,7 +285,6 @@ function billing() {
   const priceFor = (item) => item?.formatted_amount ?? item?.price?.formatted_amount;
   return `<div class="stage-title"><div><span class="eyebrow">Company settings</span><h1>Usage & plans</h1><p>View your extraction allowance and manage subscriptions.</p></div>${pill("Stripe test mode")}</div>
     ${feedback()}
-    ${guest() ? `<section class="card">${cardHead("Company subscription", "Sign in to view your usage and manage billing.", "wallet")}<div class="card-body card-actions">${button("Sign in", "login", {kind: "primary"})}${button("Create account", "signup")}</div></section>` : `
     <div class="metrics-grid"><article class="metric"><span>Current plan</span><strong>${html(titleCase(entitlement?.plan ?? "—"))}</strong><p>${html(titleCase(entitlement?.status ?? ""))}</p></article><article class="metric"><span>Extraction runs used</span><strong>${number(entitlement?.used ?? 0)} / ${number(entitlement?.limit ?? 0)}</strong>${progress(entitlement?.used ?? 0, entitlement?.limit ?? 1, "Extraction quota used")}</article><article class="metric"><span>Current period ends</span><strong>${html(entitlement?.period_end ? new Intl.DateTimeFormat(undefined, {dateStyle: "medium"}).format(new Date(entitlement.period_end * 1000)) : "—")}</strong><p>${entitlement?.cancel_at_period_end ? "Cancellation scheduled" : "Usage allowance for this period"}</p></article></div>
     ${!data?.configured ? note("Stripe checkout is unavailable until test billing is configured. Your trial is available.", "", true) : ""}
     <div class="plan-grid">${["business", "enterprise"].map((plan) => `<section class="card">${cardHead(titleCase(plan), "Monthly subscription", "wallet", entitlement?.plan === plan ? pill("Current plan", "good") : "")}<div class="card-body vertical">
@@ -292,14 +294,19 @@ function billing() {
     ${button(`Choose ${titleCase(plan)}`, `checkout-${plan}`, {kind: "secondary", glyph: "arrow", disabled: !plans[plan]?.available || data?.has_subscription || Boolean(state.busy)})}</div></section>`).join("")}</div>
     ${data?.has_customer ? `<div class="card-actions review-exports">${button("Manage subscription", "portal", {disabled: !data.configured || Boolean(state.busy)})}</div>` : ""}
     <section class="card review-exports">${cardHead("Recent extraction runs", "Usage records for your workspace.", "text")}
-    <div class="card-body">${history.length ? `<div class="table-wrap"><table><thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Started</th><th scope="col">Completed</th></tr></thead><tbody>${history.map((run) => `<tr><td>${html(modelName(run.method))}</td><td>${pill(titleCase(run.status), run.status === "succeeded" ? "good" : "")}</td><td>${html(date(run.created_at))}</td><td>${html(date(run.completed_at))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="hint">Completed extraction runs appear here.</p>`}</div></section>`}`;
+    <div class="card-body">${history.length ? `<div class="table-wrap"><table><thead><tr><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Started</th><th scope="col">Completed</th></tr></thead><tbody>${history.map((run) => `<tr><td>${html(modelName(run.method))}</td><td>${pill(titleCase(run.status), run.status === "succeeded" ? "good" : "")}</td><td>${html(date(run.created_at))}</td><td>${html(date(run.completed_at))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="hint">Completed extraction runs appear here.</p>`}</div></section>`;
 }
 
 function render() {
+  const signedOut = guest();
+  app.className = signedOut ? "auth-shell" : "shell";
+  document.title = signedOut
+    ? `OncoExtractAI · ${window.location.pathname === registrationPath ? "Create an account" : "Sign in"}`
+    : `OncoExtractAI · ${views[state.view][0]}`;
   const active = document.activeElement;
   const focusKey = active?.id || "";
   const matching = active?.dataset?.action ? `[data-action="${CSS.escape(active.dataset.action)}"]` : active?.dataset?.nav ? `[data-nav="${CSS.escape(active.dataset.nav)}"]` : null;
-  app.innerHTML = `${sidebar()}<div>${topbar()}<main class="content" id="main" tabindex="-1">${({workbench, performance, billing})[state.view]()}
+  app.innerHTML = signedOut ? authPage() : `${sidebar()}<div>${topbar()}<main class="content" id="main" tabindex="-1">${({workbench, performance, billing})[state.view]()}
     <footer class="footer"><span>${icon("lock")} Report content is held for this session</span><span>OncoExtractAI · Research use only</span></footer></main></div>`;
   app.setAttribute("aria-busy", String(Boolean(state.busy)));
   if (!dialog.open && active && app.contains(active) === false && active !== document.body) {
@@ -325,12 +332,29 @@ function resetInput() {
   state.pasted = "";
 }
 
-function resetSession() {
+function pageUrl(path, view = "workbench") {
+  const url = new URL(window.location.href);
+  url.pathname = path;
+  url.hash = path === workspacePath && view !== "workbench" ? view : "";
+  return url;
+}
+
+function replacePage(path, view) {
+  window.history.replaceState(null, "", pageUrl(path, view));
+}
+
+function resetSession({clearCheckout = false} = {}) {
   state.session = {account: null, upload_policy: state.session.upload_policy};
   state.billing = null;
-  state.authAfter = null;
+  state.models = null;
+  state.evaluation = null;
+  state.view = "workbench";
   setDraft(null, true);
   resetInput();
+  if (dialog.open) dialog.close();
+  const url = pageUrl(signInPath);
+  if (clearCheckout) url.searchParams.delete("checkout_session_id");
+  window.history.replaceState(null, "", url);
 }
 
 async function perform(label, task) {
@@ -350,6 +374,7 @@ async function perform(label, task) {
   } finally {
     state.busy = "";
     render();
+    if (guest()) document.querySelector("#main").focus({preventScroll: true});
     announcement.textContent = state.error || state.notice;
   }
 }
@@ -357,7 +382,6 @@ async function perform(label, task) {
 function revision() { return {id: state.draft.id, revision: state.draft.revision}; }
 
 async function prepare(source) {
-  if (guest()) return openAuth("signup", () => prepare(source));
   await perform(source === "synthetic" ? "Loading the synthetic sample…" : "Preparing the report…", async () => {
     const response = source === "uploaded"
       ? await api("/api/draft/upload", {method: "POST", body: state.file, headers: {"X-Onco-Filename": encodeURIComponent(state.file.name), "X-Onco-Approved": "1", "Content-Type": "application/octet-stream"}})
@@ -378,17 +402,31 @@ function openDialog(title, copy, body) {
   if (!dialog.open) dialog.showModal();
 }
 
-function openAuth(mode, after = null) {
-  if (after) state.authAfter = after;
-  const signup = mode === "signup";
-  openDialog(signup ? "Create your workspace" : "Sign in to your workspace", signup ? "Start a company trial with access to all configured models." : "Use the email address for your company workspace.",
-    `<form id="auth-form" data-mode="${mode}"><div id="auth-feedback" aria-live="polite"></div>
-    ${signup ? `<label class="field">Company name<input name="company_name" autocomplete="organization" maxlength="120" required></label>` : ""}
-    <label class="field">Work email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
-    <label class="field">Password<input name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" ${signup ? 'minlength="12"' : ""} maxlength="256" required></label>
-    ${signup ? `<label class="field">Confirm password<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>` : ""}
-    <button type="submit" class="btn primary full">${signup ? "Create workspace" : "Sign in"}${icon("arrow")}</button></form>
-    <p class="hint review-exports">${signup ? 'Already registered? <button type="button" class="inline-link" data-action="login">Sign in</button>' : 'New to OncoExtractAI? <button type="button" class="inline-link" data-action="signup">Create a workspace</button>'}</p>`);
+function authPage() {
+  const signup = window.location.pathname === registrationPath;
+  const alternate = pageUrl(signup ? signInPath : registrationPath);
+  return `<aside class="auth-art" aria-label="OncoExtractAI">
+    <div class="brand">${brand()}</div>
+    <div class="auth-art-copy"><span class="eyebrow">Lung pathology research</span><p>See the evidence behind every extracted field.</p></div>
+  </aside>
+  <main class="auth-main" id="main" tabindex="-1">
+    <div class="auth-content">
+      <span class="eyebrow">${signup ? "Company trial" : "Account access"}</span>
+      <h1 id="auth-title">${signup ? "Create your workspace" : "Sign in to your workspace"}</h1>
+      <p class="auth-description">${signup ? "Register your company to try pathology extraction and review." : "Use your work email to access your company workspace."}</p>
+      ${feedback()}
+      <form id="auth-form" data-mode="${signup ? "signup" : "login"}" aria-labelledby="auth-title">
+        <div id="auth-feedback" aria-live="polite"></div>
+        ${signup ? '<label class="field">Company name<input name="company_name" autocomplete="organization" maxlength="120" required></label>' : ""}
+        <label class="field">Work email<input name="email" type="email" autocomplete="username" inputmode="email" maxlength="254" required></label>
+        <div class="field"><label for="auth-password">Password</label><input id="auth-password" name="password" type="password" autocomplete="${signup ? "new-password" : "current-password"}" ${signup ? 'minlength="12" aria-describedby="password-hint"' : ""} maxlength="256" required>${signup ? '<span class="hint" id="password-hint">At least 12 characters.</span>' : ""}</div>
+        ${signup ? '<label class="field">Confirm password<input name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>' : ""}
+        <button type="submit" class="btn primary full"><span>${signup ? "Create workspace" : "Sign in"}</span>${icon("arrow")}</button>
+      </form>
+      <p class="auth-switch">${signup ? "Already have an account?" : "New to OncoExtractAI?"} <a href="${html(alternate.pathname + alternate.search)}">${signup ? "Sign in" : "Create an account"}</a></p>
+    </div>
+    <footer class="auth-footer">${icon("lock")} <span>OncoExtractAI · Research use only</span></footer>
+  </main>`;
 }
 
 async function handleCheckoutReturn() {
@@ -407,41 +445,60 @@ async function authenticate(form) {
   const mode = form.dataset.mode;
   const feedbackBox = form.querySelector("#auth-feedback");
   const submit = form.querySelector("[type=submit]");
+  if (submit.disabled) return;
   const values = Object.fromEntries(new FormData(form));
   if (mode === "signup" && values.password !== values.confirm) {
     feedbackBox.innerHTML = note("The passwords must match.", "error", true);
     return;
   }
   delete values.confirm;
+  feedbackBox.replaceChildren();
   submit.disabled = true;
+  const label = submit.querySelector("span");
+  const originalLabel = label.textContent;
+  label.textContent = mode === "signup" ? "Creating workspace…" : "Signing in…";
   try {
     state.session = await api(`/api/auth/${mode}`, {method: "POST", json: values});
   } catch (error) {
     feedbackBox.innerHTML = note(error instanceof ApiError ? error.message : "The account service is unavailable. Please retry.", "error", true);
+    if (error.status === 401) form.elements.namedItem("password").focus();
+    label.textContent = originalLabel;
     submit.disabled = false;
     return;
   }
-  const next = state.authAfter;
-  state.authAfter = null;
-  dialog.close();
-  state.notice = mode === "signup" ? "Your company workspace is ready." : "Signed in to your company workspace.";
-  render();
-  await handleCheckoutReturn();
-  if (state.view === "billing") await loadBilling();
-  if (next) await next();
-  else await restoreDraft();
+  form.reset();
+  await enterWorkspace("workbench", mode === "signup" ? "Your company workspace is ready." : "Signed in to your company workspace.");
 }
 
-async function restoreDraft() {
-  if (guest()) return;
-  try {
-    setDraft((await api("/api/draft")).draft);
-    render();
-  } catch (error) {
-    if (error.status === 401) resetSession();
-    state.error = error instanceof ApiError ? error.message : "The active report could not be loaded.";
-    render();
+async function enterWorkspace(view, notice = "") {
+  const billingReturn = new URL(window.location.href).searchParams.has("checkout_session_id");
+  state.view = billingReturn ? "billing" : view;
+  state.notice = notice;
+  state.error = "";
+  replacePage(workspacePath, state.view);
+  const [catalog, draft] = await Promise.allSettled([api("/api/models"), api("/api/draft")]);
+  if (draft.status === "rejected" && draft.reason.status === 401) {
+    resetSession();
+    state.error = "Your session has expired. Sign in to continue.";
+  } else {
+    if (catalog.status === "fulfilled") {
+      state.models = catalog.value.models;
+      state.evaluation = catalog.value.evaluation;
+      if (!state.models.find((model) => model.method === state.method)?.available) {
+        state.method = state.models.find((model) => model.available)?.method ?? "xgboost";
+      }
+    }
+    if (draft.status === "fulfilled") setDraft(draft.value.draft);
+    if (catalog.status === "rejected" || draft.status === "rejected") {
+      state.error = "Some workspace services are unavailable. Refresh to retry.";
+    }
   }
+  render();
+  document.querySelector("#main").focus({preventScroll: true});
+  window.scrollTo({top: 0, behavior: "instant"});
+  if (guest()) return;
+  if (billingReturn) await handleCheckoutReturn();
+  if (state.view === "billing") await loadBilling();
 }
 
 async function loadBilling() {
@@ -449,11 +506,11 @@ async function loadBilling() {
 }
 
 function navigate(view) {
-  if (!(view in views) || state.busy) return;
+  if (!Object.hasOwn(views, view) || guest() || state.busy) return;
   state.view = view;
   state.error = "";
   state.notice = "";
-  window.history.replaceState(null, "", `#${view}`);
+  replacePage(workspacePath, view);
   render();
   document.querySelector("#main").focus({preventScroll: true});
   window.scrollTo({top: 0, behavior: "instant"});
@@ -568,8 +625,7 @@ function chooseFile(file) {
 }
 
 const actions = {
-  signup: () => openAuth("signup"), login: () => openAuth("login"),
-  "close-dialog": () => { state.authAfter = null; dialog.close(); },
+  "close-dialog": () => dialog.close(),
   performance: () => navigate("performance"),
   sample: () => prepare("synthetic"),
   prepare: () => canPrepare() && prepare(state.input === "upload" ? "uploaded" : "pasted"),
@@ -583,9 +639,7 @@ const actions = {
   },
   logout: () => perform("Signing out…", async () => {
     try { await api("/api/auth/logout", {method: "POST", json: {}}); }
-    finally { resetSession(); }
-    state.view = "workbench";
-    window.history.replaceState(null, "", "#workbench");
+    finally { resetSession({clearCheckout: true}); }
   }),
   verify: () => verify(), blank: () => verify(true),
   "previous-page": () => switchPage(documentPage().page_number - 1),
@@ -675,28 +729,21 @@ for (const type of ["dragover", "dragleave", "drop"]) {
     if (type === "drop") chooseFile(event.dataTransfer.files[0]);
   });
 }
-dialog.addEventListener("cancel", () => { state.authAfter = null; });
 dialog.addEventListener("close", () => { dialog.replaceChildren(); });
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) window.location.reload();
+});
 
 async function start() {
+  try { state.session = await api("/api/session"); }
+  catch { state.error = "The account service is unavailable. Refresh to retry."; }
+  if (guest()) {
+    replacePage(window.location.pathname === registrationPath ? registrationPath : signInPath);
+    render();
+    return;
+  }
   const target = window.location.hash.slice(1);
-  const billingReturn = new URL(window.location.href).searchParams.has("checkout_session_id");
-  state.view = billingReturn ? "billing" : Object.hasOwn(views, target) ? target : "workbench";
-  const [session, catalog] = await Promise.allSettled([api("/api/session"), api("/api/models")]);
-  if (session.status === "fulfilled") state.session = session.value;
-  if (catalog.status === "fulfilled") {
-    state.models = catalog.value.models;
-    state.evaluation = catalog.value.evaluation;
-    if (!state.models.find((model) => model.method === state.method)?.available) state.method = state.models.find((model) => model.available)?.method ?? "xgboost";
-  }
-  if (session.status === "rejected" || catalog.status === "rejected") state.error = "Some workspace services are unavailable. Refresh to retry.";
-  render();
-  await restoreDraft();
-  if (billingReturn) {
-    if (guest()) openAuth("login");
-    else await handleCheckoutReturn();
-  }
-  if (state.view === "billing") await loadBilling();
+  await enterWorkspace(Object.hasOwn(views, target) ? target : "workbench");
 }
 
 void start();

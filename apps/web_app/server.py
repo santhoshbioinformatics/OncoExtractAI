@@ -741,6 +741,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         lifespan=lifespan,
         routes=[
             Route("/", _index),
+            Route("/sign-in", _index),
+            Route("/register", _index),
+            Route("/workspace", _index),
             Route("/health", _health),
             Route("/api/session", _session),
             Route("/api/auth/signup", _sign_in, methods=["POST"]),

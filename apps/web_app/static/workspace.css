@@ -202,13 +202,44 @@ progress::-moz-progress-bar { background: #63875a; border-radius: 99px; }
 .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .dialog-head h2 { font-size: 23px; }
 .dialog-copy { color: var(--muted); font-size: 12px; margin-bottom: 12px; }
-.inline-link { color: var(--forest); border: 0; background: none; padding: 0; font-size: inherit; text-decoration: underline; font-weight: 680; }
+.auth-shell { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .91fr); min-height: 100dvh; background: #fcfdf9; }
+.auth-art {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 42px;
+  padding: clamp(26px, 5vw, 72px);
+  color: #fff;
+  background: linear-gradient(165deg, #102a24 3%, #112e2588 44%, #112e25df 84%), var(--forest-deep) url("/static/histology-banner.webp") 62% center / cover no-repeat;
+}
+.auth-art .brand { padding: 0; color: #fff; }
+.auth-art .wordmark { font-size: 20px; }
+.auth-art .wordmark small { color: #d9e6d8; }
+.auth-art .eyebrow { color: var(--lime); }
+.auth-art-copy { display: grid; gap: 14px; max-width: 570px; }
+.auth-art-copy p { font-size: clamp(30px, 4.5vw, 66px); letter-spacing: -.055em; font-weight: 710; line-height: 1.08; text-wrap: balance; }
+.auth-main { display: grid; grid-template-rows: 1fr auto; align-items: center; justify-items: center; gap: 24px; padding: clamp(26px, 5vw, 64px); }
+.auth-content { width: min(100%, 392px); }
+.auth-content h1 { font-size: clamp(32px, 3.45vw, 48px); line-height: 1.06; margin: 8px 0 12px; letter-spacing: -.055em; }
+.auth-description { margin-bottom: 26px; color: var(--muted); font-size: 14px; }
+.auth-content .field { gap: 7px; font-size: 13px; margin-bottom: 15px; }
+.auth-content .field input { min-height: 46px; padding-inline: 12px; font-size: 15px; }
+.auth-content .field .hint { font-weight: 500; }
+.auth-content .btn { min-height: 46px; margin-top: 6px; font-size: 14px; }
+.auth-switch { margin-top: 24px; color: var(--muted); font-size: 13px; }
+.auth-switch a { font-weight: 720; text-underline-offset: 3px; }
+.auth-footer { width: min(100%, 392px); display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; }
+.auth-footer .icon { width: 14px; height: 14px; }
 @media (max-width: 950px) {
   .shell { grid-template-columns: 184px minmax(0,1fr); }
   .sidebar { padding-inline: 10px; }
   .work-grid, .work-grid.results-grid { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 680px) {
+  .auth-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .auth-art { min-height: 90px; justify-content: center; padding: 18px 22px; background-position: right 42%; }
+  .auth-art-copy { display: none; }
+  .auth-main { padding: 28px 22px 20px; align-items: start; }
   .shell { display: block; }
   .sidebar { z-index: 5; position: relative; height: auto; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand, .sidebar-foot, .nav-label, .nav-item[aria-current="page"]::after { display: none; }

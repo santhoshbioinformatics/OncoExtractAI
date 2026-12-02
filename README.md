@@ -22,7 +22,7 @@ Use the workbench to verify a document, choose Logistic regression, Linear SVM, 
 make run-product
 ```
 
-Open `http://127.0.0.1:8500`, load the sample report, and create a company workspace when prompted. The trial includes 10 extraction runs by default. [Product and Stripe setup](docs/PRODUCT.md)
+Open `http://127.0.0.1:8500` and sign in or select **Create an account**. The workbench opens after authentication. Select **Load sample report** to try extraction with the included sample. The trial includes 10 extraction runs by default. [Product and Stripe setup](docs/PRODUCT.md)
 
 The same app runs in Docker behind HTTPS. The hosting guide covers free hostnames, read-only model mounts, and a sample-only public demo. [Hosting guide](docs/HOSTING.md)
 
