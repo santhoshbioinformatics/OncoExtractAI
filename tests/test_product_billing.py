@@ -241,6 +241,42 @@ def test_checkout_sets_company_ownership_and_test_subscription_mode(billing, mon
     assert service.store.entitlement(token).plan == "trial"
 
 
+def test_hosted_stripe_checkout_and_portal_return_to_configured_https_origin(billing, monkeypatch):
+    local_service, token = billing
+    origin = Settings(_env_file=None, product_app_url="https://Demo.Example.org:443/").product_app_url
+    assert origin == "https://demo.example.org"
+    service = BillingService(
+        local_service.settings.model_copy(update={"product_app_url": origin}), local_service.store
+    )
+    fake = install_api(monkeypatch, service, token)
+    fake.subscription_visible = False
+    service.checkout(token, "business")
+    checkout_data = fake.calls[-1][2]["data"]
+    assert checkout_data["success_url"] == origin + "?checkout_session_id={CHECKOUT_SESSION_ID}"
+    assert checkout_data["cancel_url"] == origin + "?checkout=cancelled"
+    service.portal(token)
+    assert fake.calls[-1][2]["data"]["return_url"] == origin
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://demo.example.org",
+        "https://owner@demo.example.org",
+        "https://demo.example.org/path",
+        "https://demo.example.org?",
+        "https://demo.example.org#",
+        "https://demo.example.org:0",
+        "https://demo.example.org:99999",
+        "https://demo.example.org\\example.com",
+        "https://demo.example.org\n",
+    ],
+)
+def test_product_origin_requires_a_canonical_https_or_loopback_origin(origin):
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, product_app_url=origin)
+
+
 def test_zero_decimal_price_display_is_preserved(billing, monkeypatch):
     service, token = billing
     fake = install_api(monkeypatch, service, token)

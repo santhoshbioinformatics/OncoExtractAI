@@ -1,7 +1,10 @@
-"""Typed settings for read-only sources and local working destinations."""
+"""Typed settings for read-only sources, working destinations, and product hosting."""
 
+import re
+from ipaddress import IPv6Address
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -70,6 +73,7 @@ class Settings(BaseSettings):
     )
     product_model_manifest: Path | None = None
     product_app_url: str = "http://127.0.0.1:8500"
+    product_upload_policy: Literal["approved", "demo"] = "approved"
     product_webhook_port: int = Field(default=8502, ge=1024, le=65535)
     product_trial_runs: int = Field(default=10, ge=1)
     product_business_runs: int = Field(default=250, ge=1)
@@ -123,21 +127,36 @@ class Settings(BaseSettings):
     @field_validator("product_app_url")
     @classmethod
     def validate_product_url(cls, value: str) -> str:
-        """Confine the local product's billing returns to a loopback origin."""
-        from urllib.parse import urlsplit
-
+        """Use an explicit HTTPS origin or plain HTTP on loopback."""
+        error = "Use an HTTPS product origin or localhost HTTP, with no path, query, or fragment."
+        if any(ord(character) < 33 or ord(character) > 126 for character in value):
+            raise ValueError(error)
         parsed = urlsplit(value)
+        host, port = parsed.hostname, parsed.port
         if (
-            parsed.scheme != "http"
-            or parsed.hostname not in {"127.0.0.1", "localhost"}
-            or parsed.username is not None
-            or parsed.password is not None
+            parsed.scheme not in {"http", "https"}
+            or host is None
+            or not re.fullmatch(
+                r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", parsed.netloc
+            )
             or parsed.path not in {"", "/"}
-            or parsed.query
-            or parsed.fragment
+            or "?" in value
+            or "#" in value
+            or port == 0
         ):
-            raise ValueError("The product URL must be a localhost HTTP origin.")
-        return value.rstrip("/")
+            raise ValueError(error)
+        if ":" in host:
+            host = f"[{IPv6Address(host).compressed}]"
+        elif len(host) > 253 or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        ):
+            raise ValueError(error)
+        if parsed.scheme == "http" and host not in {"127.0.0.1", "localhost", "[::1]"}:
+            raise ValueError(error)
+        default_port = 443 if parsed.scheme == "https" else 80
+        suffix = f":{port}" if port not in {None, default_port} else ""
+        return f"{parsed.scheme}://{host}{suffix}"
 
     @field_validator("ocr_page_segmentation", mode="before")
     @classmethod

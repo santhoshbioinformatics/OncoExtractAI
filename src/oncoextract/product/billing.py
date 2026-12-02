@@ -213,18 +213,12 @@ class BillingService:
         }
 
     def _app_url(self) -> str:
-        value = self.settings.product_app_url.rstrip("/")
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme != "http"
-            or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise BillingError("Configure a localhost HTTP product URL for test billing returns.")
-        return value
+        try:
+            return Settings.validate_product_url(self.settings.product_app_url)
+        except ValueError:
+            raise BillingError(
+                "Configure a valid product origin for test billing returns."
+            ) from None
 
     def _customer(self, token: str) -> str:
         identity = self.store.billing_identity(token)
