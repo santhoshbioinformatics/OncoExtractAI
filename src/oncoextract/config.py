@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -64,6 +64,22 @@ class Settings(BaseSettings):
     evaluation_output_dir: Path = Field(
         default_factory=lambda data: _from_work_root(data, "evaluation")
     )
+    product_state_dir: Path = Field(default_factory=lambda data: _from_work_root(data, "product"))
+    product_db_path: Path = Field(
+        default_factory=lambda data: Path(data["product_state_dir"]) / "product.sqlite3"
+    )
+    product_model_manifest: Path | None = None
+    product_app_url: str = "http://127.0.0.1:8500"
+    product_webhook_port: int = Field(default=8502, ge=1024, le=65535)
+    product_trial_runs: int = Field(default=10, ge=1)
+    product_business_runs: int = Field(default=250, ge=1)
+    product_enterprise_runs: int = Field(default=2000, ge=1)
+    product_session_hours: int = Field(default=8, ge=1, le=168)
+    product_trial_days: int = Field(default=14, ge=1, le=60)
+    stripe_secret_key: SecretStr | None = None
+    stripe_webhook_secret: SecretStr | None = None
+    stripe_business_price_id: str | None = None
+    stripe_enterprise_price_id: str | None = None
     human_labels_manifest: Path | None = None
     seed: int = 13
     test_fraction: float = Field(default=0.25, gt=0, lt=1)
@@ -89,6 +105,8 @@ class Settings(BaseSettings):
         "dataset_output_dir",
         "pipeline_cache_dir",
         "evaluation_output_dir",
+        "product_state_dir",
+        "product_db_path",
         mode="after",
     )
     @classmethod
@@ -96,11 +114,30 @@ class Settings(BaseSettings):
         """Expand the home directory and normalize relative settings."""
         return value.expanduser().resolve()
 
-    @field_validator("human_labels_manifest", mode="after")
+    @field_validator("human_labels_manifest", "product_model_manifest", mode="after")
     @classmethod
     def normalize_manifest(cls, value: Path | None) -> Path | None:
         """Normalize the optional operator-approved label manifest path."""
         return cls.normalize_path(value) if value is not None else None
+
+    @field_validator("product_app_url")
+    @classmethod
+    def validate_product_url(cls, value: str) -> str:
+        """Confine the local product's billing returns to a loopback origin."""
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"127.0.0.1", "localhost"}
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("The product URL must be a localhost HTTP origin.")
+        return value.rstrip("/")
 
     @field_validator("ocr_page_segmentation", mode="before")
     @classmethod
@@ -155,7 +192,7 @@ class Settings(BaseSettings):
                 for name in ("data", "models", "outputs", "Final dataset", "OncoExtractAI_Data")
             ),
         )
-        if path == self.human_labels_manifest or any(
+        if path in {self.human_labels_manifest, self.product_model_manifest} or any(
             path.is_relative_to(root.resolve()) for root in protected
         ):
             raise ValueError("The destination is in a read-only data or model location.")
@@ -172,6 +209,7 @@ class Settings(BaseSettings):
             self.dataset_output_dir,
             self.pipeline_cache_dir,
             self.evaluation_output_dir,
+            self.product_state_dir,
         )
         if not any(path.is_relative_to(root) for root in working):
             raise ValueError("The destination must be inside a configured working directory.")

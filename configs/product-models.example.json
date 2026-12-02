@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "models": {
+    "ml": {
+      "path": "/private/path/to/models/ml/model.joblib",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "Logistic regression"
+    },
+    "svm": {
+      "path": "/private/path/to/models/svm/model.joblib",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "Linear SVM"
+    },
+    "xgboost": {
+      "path": "/private/path/to/models/xgboost/model.joblib",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "label": "XGBoost"
+    }
+  },
+  "evaluation_path": "/private/path/to/human-evaluation/metrics.json"
+}
