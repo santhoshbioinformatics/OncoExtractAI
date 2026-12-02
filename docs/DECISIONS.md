@@ -73,3 +73,7 @@ The reviewer checks Streamlit widget signatures for features that were added aft
 ## 2026-11-29 · Publish reproducible synthetic results and retain MIT
 
 The README scores come from fresh seed-13 demo weights evaluated on the bundled fixtures. The results show denominators and identify the scores as in-sample. Publish held-out human results after an operator-approved, case-grouped study has run. The maintainer chose to retain the existing MIT software license. External inputs and artifacts follow their applicable use terms.
+
+## 2026-12-01 · Validate alternatives before constructing a conflict
+
+Conflict construction now applies the existing value-support validator to candidate evidence before selecting distinct alternatives. This prevents an unsupported mention from producing an invalid extraction object or displacing a supported repeated mention. A prediction with insufficient supported alternatives requires manual review. The field definitions, status meanings, and review completion rules are preserved.

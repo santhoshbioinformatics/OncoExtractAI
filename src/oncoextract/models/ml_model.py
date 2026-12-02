@@ -41,6 +41,7 @@ from oncoextract.schemas import (
     QAIssueType,
     VariableExtraction,
     evidence_text_supports_status,
+    evidence_text_supports_value,
     local_evidence_context,
 )
 from oncoextract.utils import get_iso_timestamp, load_gold_annotations, load_synthetic_reports
@@ -542,9 +543,18 @@ def _variable_from_prediction(
         if forced_status == DocumentationStatus.CONFLICTING:
             matches = _find_all_matches(report_text, PATTERNS[variable_name])
             active, _ = _resolve_current_matches(report_text, matches)
+            supported_matches = [
+                match
+                for match in active
+                if evidence_text_supports_value(
+                    variable_name,
+                    _normalize_value(variable_name, match[1]),
+                    report_text[match[2] : match[3]],
+                )
+            ]
             paired: list[tuple[str, EvidenceSpan]] = []
             seen: set[str] = set()
-            groups = _distinct_match_groups(variable_name, active)
+            groups = _distinct_match_groups(variable_name, supported_matches)
             distinct_matches = [
                 _choose_best_match(group, variable_name) or group[0] for group in groups.values()
             ]

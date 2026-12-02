@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 2026-12-01 · Conflict evidence validation
+
+- Validate machine-predicted conflict candidates before pairing their evidence. Request manual review when fewer than two supported alternatives remain.
+- Add synthetic regressions for repeated alternatives and inference through all three model families.
+
 ### 2026-11-29 · Phase 5 product documentation
 
 - Add product quickstarts, an architecture diagram, and reproducible synthetic results to the README.
