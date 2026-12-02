@@ -227,3 +227,45 @@ def test_conflict_prediction_can_be_validated_by_two_distinct_mentions():
     variable, _ = _variable_from_prediction(prediction, text)
     assert variable.documentation_status == DocumentationStatus.CONFLICTING
     assert len(variable.alternatives) == len(variable.evidence) == 2
+
+
+def test_conflict_prediction_with_unpaired_size_evidence_requires_manual_review():
+    text = "Tumor size: 2 cm.\nMaximum tumor dimension: 4 cm."
+    prediction = FieldPrediction("tumor_size", "__CONFLICT__", 0.99, {"__CONFLICT__": 0.99})
+    variable, issues = _variable_from_prediction(prediction, text)
+
+    assert variable.documentation_status == DocumentationStatus.MANUAL_REVIEW_REQUIRED
+    assert variable.extracted_value is None
+    assert variable.alternatives == []
+    assert issues
+
+
+def test_conflict_prediction_uses_supported_match_for_a_repeated_alternative():
+    text = "Tumor size: 2 cm.\nMaximum tumor dimension: 4 cm.\nTumor size: 4 cm."
+    prediction = FieldPrediction("tumor_size", "__CONFLICT__", 0.99, {"__CONFLICT__": 0.99})
+    variable, _ = _variable_from_prediction(prediction, text)
+
+    assert variable.documentation_status == DocumentationStatus.CONFLICTING
+    assert set(variable.alternatives) == {"2 cm", "4 cm"}
+    assert len(variable.evidence) == 2
+    assert all(text[span.start_offset:span.end_offset] == span.text for span in variable.evidence)
+
+
+def test_pipeline_withholds_a_conflict_without_paired_size_evidence(trained_model):
+    text = "Tumor size: 2 cm.\nMaximum tumor dimension: 4 cm."
+    with patch.object(
+        trained_model,
+        "predict_fields",
+        return_value=_predictions({"tumor_size": "__CONFLICT__"}),
+    ):
+        result = run_extraction_pipeline(
+            {"report_id": "SYN-CONFLICT-EVIDENCE", "text": text},
+            trained_model.method,
+            model=trained_model,
+            model_version="synthetic-regression",
+        )
+
+    tumor = next(variable for variable in result.variables if variable.variable_name == "tumor_size")
+    assert tumor.documentation_status == DocumentationStatus.MANUAL_REVIEW_REQUIRED
+    assert tumor.extracted_value is None
+    assert result.manual_review_required

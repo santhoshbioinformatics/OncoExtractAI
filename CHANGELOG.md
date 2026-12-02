@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Vercel deployment
+
+- Add a staging command that uploads only the public workspace assets to Vercel and routes API requests to the HTTPS Docker backend.
+
+### 2026-12-01 · Workspace sign-in
+
+- Open the product on a dedicated sign-in page. Sign-in and account creation open the workbench, and sign-out returns to sign-in.
+
+### 2026-12-01 · Browser workbench and hosting
+
+- Add a responsive company workbench with drag-and-drop reports, staged source verification, evidence highlighting, reviewed exports, benchmarks, and plan management.
+- Serve the website and existing company services from a single ASGI app with session cookies, private in-memory drafts, version checks, and a signed Stripe test webhook endpoint.
+- Add a portable product container, a sample-only hosting policy, and instructions for HTTPS with a free hostname.
+- Remove two unused launcher aliases and a duplicate local skill link.
+
+### 2026-12-01 · Local company extraction product
+
+- Add an authenticated company workspace with three-model extraction, page verification, human answer review, and session-only document exports.
+- Add transactional company quotas and Stripe test-mode checkout, customer portal, and signed subscription webhooks.
+- Add configurable private account storage, trusted model manifests, local launch commands, and product setup instructions.
+- Bound expanded Word archive size and member count before parsing uploads.
+
+### 2026-12-01 · Conflict evidence validation
+
+- Validate machine-predicted conflict candidates before pairing their evidence. Request manual review when fewer than two supported alternatives remain.
+- Add synthetic regressions for repeated alternatives and inference through all three model families.
+
 ### 2026-11-29 · Phase 5 product documentation
 
 - Add product quickstarts, an architecture diagram, and reproducible synthetic results to the README.

@@ -19,6 +19,7 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   -c requirements.txt
+    #   oncoextract (pyproject.toml)
     #   starlette
     #   streamlit
 ast-serialize==0.13.1
@@ -275,6 +276,7 @@ shellingham==1.5.4
 starlette==1.10.0
     # via
     #   -c requirements.txt
+    #   oncoextract (pyproject.toml)
     #   streamlit
 streamlit==1.67.0
     # via
@@ -317,6 +319,7 @@ urllib3==2.8.0
 uvicorn==0.55.0
     # via
     #   -c requirements.txt
+    #   oncoextract (pyproject.toml)
     #   streamlit
 virtualenv==21.15.14
     # via pre-commit

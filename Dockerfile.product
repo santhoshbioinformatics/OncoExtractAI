@@ -1,0 +1,42 @@
+FROM python:3.13-slim-bookworm
+
+ARG APP_UID=10001
+ARG APP_GID=10001
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libgomp1 tesseract-ocr tesseract-ocr-eng tesseract-ocr-osd \
+    && rm -rf /var/lib/apt/lists/* \
+    && test "$APP_UID" -gt 0 \
+    && test "$APP_GID" -gt 0 \
+    && groupadd --non-unique --gid "$APP_GID" oncoextract \
+    && useradd --non-unique --uid "$APP_UID" --gid "$APP_GID" --create-home \
+        --no-log-init --shell /usr/sbin/nologin oncoextract \
+    && install -d -m 0700 -o "$APP_UID" -g "$APP_GID" /work
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app/src \
+    PYTHONUNBUFFERED=1 \
+    ONCOEXTRACT_WORK_ROOT=/work \
+    ONCOEXTRACT_PRODUCT_UPLOAD_POLICY=demo \
+    ONCOEXTRACT_PRODUCT_MODEL_MANIFEST=/artifacts/product-models.json \
+    OMP_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=1 \
+    PORT=7860
+
+WORKDIR /app
+COPY requirements.txt requirements-platform.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
+    && python -m pip check
+
+COPY src/oncoextract/ ./src/oncoextract/
+COPY LICENSE.md ./
+COPY apps/__init__.py ./apps/
+COPY apps/web_app/ ./apps/web_app/
+COPY data/synthetic_reports.json ./data/synthetic_reports.json
+
+USER oncoextract
+EXPOSE 7860
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import os; from urllib.request import urlopen; assert urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/health', timeout=3).status == 200"]
+
+CMD ["sh", "-c", "exec python -m uvicorn apps.web_app.server:app --host 0.0.0.0 --port \"$PORT\" --workers 1 --limit-concurrency 32 --no-access-log --no-server-header --no-proxy-headers"]

@@ -73,3 +73,32 @@ The reviewer checks Streamlit widget signatures for features that were added aft
 ## 2026-11-29 · Publish reproducible synthetic results and retain MIT
 
 The README scores come from fresh seed-13 demo weights evaluated on the bundled fixtures. The results show denominators and identify the scores as in-sample. Publish held-out human results after an operator-approved, case-grouped study has run. The maintainer chose to retain the existing MIT software license. External inputs and artifacts follow their applicable use terms.
+
+## 2026-12-01 · Validate alternatives before constructing a conflict
+
+Conflict construction now applies the existing value-support validator to candidate evidence before selecting distinct alternatives. This prevents an unsupported mention from producing an invalid extraction object or displacing a supported repeated mention. A prediction with insufficient supported alternatives requires manual review. The field definitions, status meanings, and review completion rules are preserved.
+
+## 2026-12-01 · Add the company workspace in Streamlit
+
+The local product reuses the existing OCR, evidence checks, model inference, review validation, and export functions. Company authentication, subscription state, and extraction usage live in a separate SQLite service. Documents and results remain in the current Streamlit session. A configured manifest selects immutable model files by path and SHA-256.
+
+The maintainer chose Stripe test-mode integration and will add credentials later. Checkout, customer portal, and signed webhook reconciliation use Stripe test objects. Authenticated account state and authoritative Stripe subscription data determine access. A checkout return parameter triggers server-side reconciliation. Initial quotas are configurable defaults of 10 trial runs over 14 days, 250 Business runs per billing month, and 2,000 Enterprise runs per billing month. Stripe Price IDs supply the actual subscription prices.
+
+The product runs on localhost as a company demonstration. Model performance and manual-review requirements are visible in the workspace. Commercial deployment requires further identity, operational, and model validation work described in the product guide.
+
+## 2026-12-01 · Separate the company browser UI from research review
+
+The company product uses a first-party HTML, CSS, and JavaScript frontend on a Starlette API. It can present source, page controls, model choice, and evidence together while a single Python container serves the website and API. The existing reviewer and research demo continue to use Streamlit. The previous company Streamlit entry point remains available for local compatibility.
+
+The API composes existing OCR, model inference, validation, review exports, accounts, usage reservations, and Stripe test billing. Report state is held in memory per signed-in session. The browser sends a draft revision with each write, and report data expires after inactivity. Account and subscription state stays in SQLite. The single-process hosting profile makes per-session document ownership and quotas easy to reason about. [Hosting guide](HOSTING.md)
+
+The deployable image defaults to the sample-only policy. An approved private installation can accept uploads. Operators set the public HTTPS origin explicitly for signed-in requests and Stripe returns, and mount trusted model artifacts separately from application source. See the [project and repository review](PRODUCT_REVIEW.md) for the cleanup decisions.
+
+The built-in image generator produced the decorative banner at `apps/web_app/static/histology-banner.webp`. The site serves the optimized WebP directly. The artwork has no clinical source material.
+
+<details>
+<summary>Banner image prompt</summary>
+
+> Create a sophisticated decorative editorial photograph for a commercial lung-pathology research software dashboard banner, a wide landscape 2:1 composition. A single circular out-of-focus microscope field viewed from above, positioned at the right center, showing invented abstract organic tissue-like microstructure with folds and softly luminous cell contours. Palette deep charcoal evergreen and forest green shadows, pale amber/saffron highlights and muted olive. Soft analog grain, elegant contrast, natural vignette fading mostly into nearly black evergreen along left side. Macro laboratory photography aesthetic, premium quiet clinical design. The photograph should fill the artwork edge to edge. No text, numerals, symbols, interface graphics, instruments, people, blood, clinical labels, or watermarks. Purely artistically invented microstructure.
+
+</details>

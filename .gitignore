@@ -34,6 +34,9 @@ dist/
 *.p12
 *.pfx
 *.log
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
 
 # Generated exports and evaluation snapshots
 /outputs/
