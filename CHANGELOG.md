@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Vercel deployment
+
+- Add a staging command that uploads only the public workspace assets to Vercel and routes API requests to the HTTPS Docker backend.
+
 ### 2026-12-01 · Workspace sign-in
 
 - Open the product on a dedicated sign-in page. Sign-in and account creation open the workbench, and sign-out returns to sign-in.

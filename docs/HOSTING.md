@@ -63,6 +63,25 @@ Use an existing Docker host with a public IP or an eligible free VM. Oracle's Al
 
 For a temporary link without registering a domain, start a [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) with `cloudflared tunnel --url http://127.0.0.1:8500`. Use its assigned HTTPS origin in a separate demo container bound on that port, with no Stripe credentials and an isolated account database. The URL works while the tunnel process is active.
 
+## Use a Vercel address
+
+Deploy the browser interface on Vercel and run the Docker container on an HTTPS host. Vercel forwards `/api/*` and `/health` to that host, so sign-in and document review use the Vercel address in the browser. Keep model files and account storage on the Docker host. Vercel Hobby covers personal, noncommercial projects. Use a commercial Vercel plan for company use. [External rewrites](https://vercel.com/docs/routing/rewrites) · [Plan terms](https://vercel.com/docs/limits/fair-use-guidelines#commercial-usage)
+
+1. Choose the Vercel project's public address in its Domains settings. Start the Docker container with `ONCOEXTRACT_PRODUCT_APP_URL` equal to that exact HTTPS origin, for example `https://oncoextract-demo.vercel.app`. Use the `demo` upload policy, an isolated account volume, and no Stripe credentials for a public demonstration. Give the Docker backend a separate HTTPS address that Vercel can reach.
+2. From this checkout, generate and deploy the public frontend. Replace the placeholder origin and project name with your actual values.
+
+   ```sh
+   workspace_stage="$(mktemp -d)"
+   python3 deploy/vercel/prepare.py \
+     --backend-origin https://api.example.com \
+     --output-dir "$workspace_stage"
+   vercel link --cwd "$workspace_stage" --project oncoextract-demo
+   vercel deploy --cwd "$workspace_stage" --prod
+   ```
+
+   The stage contains the static interface and its routing configuration only. Deploy from the staged directory to exclude local patient files, model artifacts, and application credentials. [Vercel CLI deploy](https://vercel.com/docs/cli/deploy)
+3. From the chosen Vercel address, check `/health`, then create a test account and run the bundled sample. Confirm sign-out and a fresh sign-in work. The backend enforces the configured hostname on browser writes, so use the same address for the smoke test and for later sign-in.
+
 ## Accounts, Stripe, and report data
 
 Mount persistent writable storage at `/work` for the SQLite account and subscription ledger. Back up the account database through SQLite's backup mechanism or while the service is stopped. Ephemeral filesystem hosts can run synthetic previews, but lose accounts, usage, and Stripe customer mappings at restart. They also need a supported way to provision the private models again at startup.
