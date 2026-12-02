@@ -15,6 +15,7 @@ from oncoextract.ocr.ocr_service import OCRService, OCRServiceError
 from oncoextract.ocr.pdf_processor import PDFProcessingError, inspect_pdf_page_count
 
 MAX_DOCX_BYTES = 10 * 1024 * 1024
+MAX_DOCX_MEMBERS = 1000
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 
@@ -54,7 +55,18 @@ def _validate_docx(payload: bytes) -> None:
         raise UploadProcessingError("The file signature does not identify a valid DOCX file.")
     try:
         with ZipFile(BytesIO(payload)) as archive:
-            names = set(archive.namelist())
+            members = archive.infolist()
+            if len(members) > MAX_DOCX_MEMBERS:
+                raise UploadProcessingError("The DOCX archive exceeds the 1,000-member limit.")
+            if any(member.file_size > MAX_DOCX_BYTES for member in members):
+                raise UploadProcessingError(
+                    "A DOCX archive member exceeds the 10 MB expanded limit."
+                )
+            if sum(member.file_size for member in members) > MAX_DOCX_BYTES:
+                raise UploadProcessingError(
+                    "The DOCX expanded total exceeds the 10 MB local limit."
+                )
+            names = {member.filename for member in members}
     except BadZipFile as error:
         raise UploadProcessingError("The DOCX file is malformed or unreadable.") from error
     if not {"[Content_Types].xml", "word/document.xml"}.issubset(names):
